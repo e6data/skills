@@ -2,6 +2,8 @@
 # Preflight Part 2 (after deployment), AWS EKS. Checks a deployed e6data workspace, rows 2.1-2.8.
 # Read-only except: one server-side dry run (nothing saved) and, with EGRESS=1, one short-lived test pod.
 # Usage: part2-aws.sh <cluster> <region> <workspace-namespace>
+#   env WAIT_READY_SECS=900  how long to wait for a starting workspace (0 = don't wait); a suspended
+#                            workspace is not checked at all
 #   env EGRESS=1        also run egress-test.sh in the workspace namespace (E6_ENV passed through)
 #       E6_ENV          prod | beta | dev (for the egress host list)
 #       RESTART_WARN    restarts above this = WARN (default 3)
@@ -130,6 +132,10 @@ WS=$(jq -r '.spec.workspace' <<<"$NSC"); NSCN=$(jq -r '.metadata.name' <<<"$NSC"
 NP=$(jq -r '.spec.karpenterNodePool // empty' <<<"$NSC")
 STORE=$(jq -r '.spec.storageBackend // empty' <<<"$NSC")
 echo "   workspace $WS, NamespaceConfig $NSCN, nodepool ${NP:-none}, storage ${STORE:-?}"
+
+# suspended: stop here; still starting: wait until ready (workspace-gate.sh)
+# shellcheck source=workspace-gate.sh
+. "$HERE/workspace-gate.sh"; workspace_gate
 
 # ---------- built-in workspace checks (compute-api diagnostics, port 9464 on the console pod) ----------
 CON=$(kc -n "$NS" get pods -o json | jq -r '[.items[]|select(.metadata.name|startswith("e6-console"))|select(.status.phase=="Running")][0].metadata.name // empty')
