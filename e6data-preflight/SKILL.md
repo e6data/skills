@@ -57,9 +57,11 @@ Ask for anything missing; never guess a cluster, namespace or account.
      -o custom-columns=NS:.metadata.namespace,TYPE:.spec.workspaceType,SUSPENDED:.spec.suspended
    ```
 
-   - **Suspended workspace:** nothing is running, so after-deploy checks can't tell anything. `part2` notices
-     this itself and stops with one WARN; `backend after` and `engine` don't, and would only report things that
-     are down on purpose. Ask the user to resume the workspace in the e6data console and wait until it is active.
+   - **Suspended workspace:** a workspace should be active after deployment, so ask the user to resume (enable)
+     it in the e6data console and run the after-deploy checks again. `part2` still runs every check: results
+     that only happen because nothing is running end in "(because the workspace is suspended: resume it and run
+     again)" and are WARNs; everything else is a real result. Report those two groups separately. `backend
+     after` and `engine` need an active workspace.
    - **Workspace still starting** (just created or resumed): `part2` waits for it on its own, up to 15 minutes
      (`WAIT_READY_SECS`), until its pods are created, the metadata services exist, the QueryRouter is Ready and
      the load balancer answers, printing what it waits for. Run `backend after` and `engine` after `part2`.

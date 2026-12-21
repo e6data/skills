@@ -198,7 +198,7 @@ running it can install e6data.
 | `preflight.sh` | The one command: tool check, then the chosen check |
 | `part1-aws.sh`, `part1-azure.sh` | Platform, before deploy |
 | `part2-aws.sh`, `part2-azure.sh` | Platform, after deploy |
-| `workspace-gate.sh` | Used by part 2: skips a suspended workspace, waits for a starting one |
+| `workspace-gate.sh` | Used by part 2: marks results caused by a suspended workspace, waits for a starting one |
 | `egress-test.sh` | DNS + HTTPS from one short-lived pod (part 2 with `EGRESS=1`) |
 | `dryrun-*.yaml` | Objects part 1 sends as a server-side dry run (nothing is saved) |
 | `teams/<team>/` | Product teams' checks, as the teams sent them |

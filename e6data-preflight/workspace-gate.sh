@@ -2,21 +2,16 @@
 # workspace-gate.sh: sourced by part2-aws.sh and part2-azure.sh after they read the NamespaceConfig.
 #
 # Part 2 checks a running workspace, so before any check:
-#   1. Suspended workspace: stop. Every check would only report pods that are down on purpose.
+#   1. Suspended workspace: run every check, but a FAIL or WARN that only happens because nothing is running
+#      (pods Pending with no nodes, node pool limit 0, no Envoy, no healthy load balancer backend, no console
+#      metrics) becomes a WARN that says so. Checks that don't need running pods (identity, permissions,
+#      network rules, releases) still report real problems.
 #   2. Active workspace that is still starting (pods being created, metadata services not made yet,
 #      QueryRouter not Ready, load balancer not answering): wait until it is ready, up to
 #      WAIT_READY_SECS (default 900; 0 = don't wait), checking every WAIT_POLL_SECS (default 20).
 #      If it is still not ready then, check anyway and say so: the FAILs are then real findings.
 #
 # Uses from the caller: kc, v/INFO/WARN, tcp, NS, NSC, WS, SUMF, RESULTS_FILE.
-
-gate_summary_exit(){ # print the summary the same way the script's end does, then exit
-  [ -n "${RESULTS_FILE:-}" ] && awk '{v=$1; r=$2; $1=""; $2=""; sub(/^ +/,""); print v"|"r"|"$0}' "$SUMF" >"$RESULTS_FILE"
-  echo; echo "== SUMMARY"
-  grep '^FAIL' "$SUMF"; grep '^WARN' "$SUMF"
-  echo "PASS $(grep -c '^PASS' "$SUMF")  WARN $(grep -c '^WARN' "$SUMF")  FAIL $(grep -c '^FAIL' "$SUMF")"
-  exit "$1"
-}
 
 # what is still starting, as one line ("" = ready)
 gate_not_ready(){
@@ -46,8 +41,15 @@ workspace_gate(){
   local susp nr start waited max=${WAIT_READY_SECS:-900} poll=${WAIT_POLL_SECS:-20}
   susp=$(jq -r 'if .spec.suspended==true then "True" else ([.status.conditions[]?|select(.type=="WorkspaceSuspended")|.status][0] // "False") end' <<<"$NSC")
   if [ "$susp" = True ]; then
-    WARN 2.0 "workspace $WS is suspended: after-deploy checks skipped (they would only report pods that are down on purpose). Resume it in the e6data console, wait until it is active, then run this again"
-    gate_summary_exit 0
+    WARN 2.0 "workspace $WS is suspended: after deployment, resume (enable) it in the e6data console and run this again for a full result. Until then, checks that need its pods running are marked 'because the workspace is suspended'; the other results are real"
+    # results that only come from nothing running while suspended
+    GATE_SUSP_RE='Pending [0-9]+s: 0/[0-9]+ nodes are available|phase (Deploying|Suspended|Suspending)|is (Degraded|Suspended|Suspending)|not ready|limits\.cpu=0|no Running Envoy|no backend answers|connection timed out from here|no healthy targets|not reachable from here|not answering|console.s health metrics|no console metrics'
+    v(){
+      if [ "$1" = FAIL ] || [ "$1" = WARN ]; then
+        if grep -qE "$GATE_SUSP_RE" <<<"$3"; then set -- WARN "$2" "$3 (because the workspace is suspended: resume it and run again)"; fi
+      fi
+      printf '%-5s %-4s %s\n' "$1" "$2" "$3"; printf '%s %s %s\n' "$1" "$2" "$3" >>"$SUMF"; }
+    return 0
   fi
   start=$SECONDS; nr=$(gate_not_ready)
   while [ -n "$nr" ]; do
