@@ -1,0 +1,26 @@
+# This repository is generated from e6data's internal repository. Every change is made there and is
+# committed here by the e6data preflight sync app (or, if it can't commit directly, opened as a pull request
+# from branch sync/core-platform-<commit>). This check fails any other pull request, so the two copies can't
+# drift apart.
+name: Changes come from e6data's internal repository
+on:
+  pull_request:
+    branches: [main]
+permissions: {}
+jobs:
+  source:
+    name: Synced change
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the pull request comes from the sync
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          if [[ "$HEAD_REF" == sync/core-platform-* && "$AUTHOR_TYPE" == Bot && "$SAME_REPO" == true ]]; then
+            echo "Synced from e6data's internal repository."
+            exit 0
+          fi
+          echo "::error::This repository is generated from e6data's internal repository, so changes made here would be overwritten. Please open an issue instead; e6data makes the change internally and it arrives here as a sync pull request."
+          exit 1
