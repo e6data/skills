@@ -13,7 +13,8 @@
 #
 # Everything here is read-only, except: the checks may create one short-lived
 # test pod in the workspace namespace (EGRESS=1 / PROBE=true) and delete it, and
-# server-side dry runs that save nothing.
+# server-side dry runs that save nothing. The Job can't read Secrets or impersonate
+# service accounts, so those few rows report "not checked" (see the optional rule below).
 #
 # Before-deploy checks (part1-*) also verify that the identity running them can
 # install e6data, so run those from the installer's machine with `docker run`
@@ -81,9 +82,19 @@ rules:
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get]
+  # read the console's health metrics and Envoy's admin stats through the API server (GET only)
+  - apiGroups: [""]
+    resources: [pods/proxy]
+    verbs: [get]
   - apiGroups: [""]
     resources: [serviceaccounts]
-    verbs: [get, list, impersonate]
+    verbs: [get, list]
+  # Optional, not read-only: lets the checks ask what e6data's service accounts are allowed to do
+  # (kubectl auth can-i --as). Impersonation would also let this Job act as those accounts, so it is
+  # off by default; without it those rows say "not checked". Uncomment only if you accept that.
+  # - apiGroups: [""]
+  #   resources: [serviceaccounts]
+  #   verbs: [impersonate]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -109,6 +120,10 @@ spec:
     spec:
       serviceAccountName: e6-preflight
       restartPolicy: Never
+      # If every node is tainted (for example AKS clusters with only a system pool, tainted
+      # CriticalAddonsOnly), add a toleration so the pod can be scheduled:
+      # tolerations:
+      #   - {key: CriticalAddonsOnly, operator: Exists, effect: NoSchedule}
       securityContext:
         seccompProfile: {type: RuntimeDefault}
       containers:

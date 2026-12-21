@@ -68,7 +68,7 @@ $K get nodes -o custom-columns='NAME:.metadata.name,TYPE:.metadata.labels.node\.
 UNTAINTED=$($K get nodes -o json | jq '[.items[] | select(((.spec.taints // []) | map(select((.effect=="NoSchedule" or .effect=="NoExecute") and (.key|startswith("node.kubernetes.io/")|not))) | length)==0)] | length')
 # NotReady nodes first: every other symptom (taints, DEGRADED add-ons, Pending pods) follows from it
 NOTREADY=$([ "$NODES_OK" = 1 ] && $K get nodes -o json | jq -r '.items[] | select(any(.status.conditions[]; .type=="Ready" and .status!="True")) | "\(.metadata.name|split(".")[0]): \([.status.conditions[] | select(.type=="Ready") | .message][0] | .[0:110])"' | paste -sd';' -)
-OSES=$([ "$NODES_OK" = 1 ] && $K get nodes -o json | jq -r '[.items[].status.nodeInfo.osImage | split(" (")[0]] | unique | join(", ")')
+OSES=$([ "$NODES_OK" = 1 ] && $K get nodes -o json | jq -r '[.items[].status.nodeInfo.osImage | select(. != null and . != "") | split(" (")[0]] | unique | join(", ")')
 [ -n "$OSES" ] && v INFO 1.1 "node OS: $OSES"
 # Windows nodes: our e6-operator (base install) has no kubernetes.io/os selector, only a preferred affinity, so a replica can
 # be scheduled on an untainted Windows node and never start (Linux image). A NoSchedule taint on the Windows pool keeps us off.
@@ -281,7 +281,18 @@ if [ "$KOK" = 1 ] && [ "$RK" = 1 ]; then
 echo "EKS add-ons: $($A eks list-addons --cluster-name "$C" --query addons --output text | tr '\t' ' ')"
 DEP=$($K get deploy,ds -A -o json | jq -r '.items[] | "\(.metadata.namespace)/\(.metadata.name) \(.spec.template.spec.containers[0].image|split("/")|last) ready=\(.status.readyReplicas // .status.numberReady // 0)/\(.spec.replicas // .status.desiredNumberScheduled // 0)"')
 find_dep(){ grep -E "$1" <<<"$DEP" | head -1; }
-healthy(){ r=$(grep -oE 'ready=[0-9]+/[0-9]+' <<<"$1"); r=${r#ready=}; [ -n "$r" ] && [ "${r%/*}" = "${r#*/}" ] && [ "${r#*/}" != 0 ]; }
+# healthy "<ns/name image ready=a/b>": all replicas ready. If not, re-check for up to a minute (nodes joining or a
+# rollout in progress), and for a DaemonSet don't count pods on nodes that are NotReady or under 5 minutes old.
+healthy(){ local r id ns n i j young; r=$(grep -oE 'ready=[0-9]+/[0-9]+' <<<"$1"); r=${r#ready=}
+  [ -n "$r" ] && [ "${r%/*}" = "${r#*/}" ] && [ "${r#*/}" != 0 ] && return 0
+  id=${1%% *}; ns=${id%%/*}; n=${id#*/}
+  for i in 1 2 3 4 5 6; do sleep 10
+    j=$($K -n "$ns" get deploy "$n" -o json 2>/dev/null || $K -n "$ns" get ds "$n" -o json 2>/dev/null) || return 1
+    young=$($K get nodes -o json 2>/dev/null | jq --arg now "$(date -u +%s)" '[.items[] | select(any(.status.conditions[]; .type=="Ready" and .status!="True")
+             or (($now|tonumber) - (.metadata.creationTimestamp|fromdateiso8601) < 300))] | length' 2>/dev/null || echo 0)
+    jq -e --argjson y "${young:-0}" 'if .kind=="DaemonSet" then (.status.desiredNumberScheduled // 0) > 0 and (.status.numberReady // 0) >= ((.status.desiredNumberScheduled // 0) - $y)
+         else (.spec.replicas // 1) > 0 and (.status.readyReplicas // 0) >= (.spec.replicas // 1) end' <<<"$j" >/dev/null && return 0
+  done; return 1; }
 # EKS-managed add-ons must be ACTIVE (CREATING/DEGRADED for long = broken, e.g. missing IAM)
 for ad in $($A eks list-addons --cluster-name "$C" --query addons --output text); do
   st=$($A eks describe-addon --cluster-name "$C" --addon-name "$ad" --query 'addon.[status,join(`;`,health.issues[].code)]' --output text)

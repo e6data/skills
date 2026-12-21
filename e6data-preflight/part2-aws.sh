@@ -2,6 +2,8 @@
 # Preflight Part 2 (after deployment), AWS EKS. Checks a deployed e6data workspace, rows 2.1-2.8.
 # Read-only except: one server-side dry run (nothing saved) and, with EGRESS=1, one short-lived test pod.
 # Usage: part2-aws.sh <cluster> <region> <workspace-namespace>
+#   env WAIT_READY_SECS=900  how long to wait for a starting workspace (0 = don't wait); a suspended
+#                            workspace is not checked at all
 #   env EGRESS=1        also run egress-test.sh in the workspace namespace (E6_ENV passed through)
 #       E6_ENV          prod | beta | dev (for the egress host list)
 #       RESTART_WARN    restarts above this = WARN (default 3)
@@ -130,6 +132,10 @@ WS=$(jq -r '.spec.workspace' <<<"$NSC"); NSCN=$(jq -r '.metadata.name' <<<"$NSC"
 NP=$(jq -r '.spec.karpenterNodePool // empty' <<<"$NSC")
 STORE=$(jq -r '.spec.storageBackend // empty' <<<"$NSC")
 echo "   workspace $WS, NamespaceConfig $NSCN, nodepool ${NP:-none}, storage ${STORE:-?}"
+
+# suspended: stop here; still starting: wait until ready (workspace-gate.sh)
+# shellcheck source=workspace-gate.sh
+. "$HERE/workspace-gate.sh"; workspace_gate
 
 # ---------- built-in workspace checks (compute-api diagnostics, port 9464 on the console pod) ----------
 CON=$(kc -n "$NS" get pods -o json | jq -r '[.items[]|select(.metadata.name|startswith("e6-console"))|select(.status.phase=="Running")][0].metadata.name // empty')
@@ -303,16 +309,25 @@ limits_check 2.1 "$NS" e6operator
 # volumes
 kc -n "$NS" get pvc -o json | jq -r '.items[]|select(.status.phase!="Bound")|"\(.metadata.name) \(.status.phase)"' | while read -r n ph; do FAIL 2.1 "PVC $n is $ph"; done
 NPVC=$(kc -n "$NS" get pvc --no-headers 2>/dev/null | wc -l | tr -d ' '); [ "$NPVC" = 0 ] && INFO 2.1 "no PVCs in $NS (engine uses node NVMe)"
-# secrets our components read
+# secrets our components read. An identity without read access to Secrets (for example the read-only in-cluster
+# Job) can't tell "missing" from "not allowed": say so instead of reporting them missing.
+SEC_NS=yes; kc auth can-i get secrets -n "$NS" >/dev/null 2>&1 || SEC_NS=no
+SEC_OP=yes; kc auth can-i get secrets -n e6operator >/dev/null 2>&1 || SEC_OP=no
+if [ "$SEC_NS" = no ]; then
+  WARN 2.1 "this identity can't read Secrets in $NS: secrets $WS-cp-verifier, envoy-tls and the console signing key not checked (run as an identity that can, or check them by hand)"
+else
 for s in "$WS-cp-verifier" envoy-tls; do
   kc -n "$NS" get secret "$s" >/dev/null 2>&1 && PASS 2.1 "secret $s present" || FAIL 2.1 "secret $s missing in $NS"; done
+fi
 # The console JWT signing key exists only when the operator runs console machine auth (newer
 # operators, on by default there). Require it only if the console Deployment mounts it.
 JWTS=$(kc -n "$NS" get deploy -o json 2>/dev/null | jq -r '[.items[]|select(.metadata.name|startswith("e6-console"))|.spec.template.spec.volumes[]?|.secret.secretName // empty|select(endswith("-jwt-signing-key"))][0] // empty')
-if [ -n "$JWTS" ]; then kc -n "$NS" get secret "$JWTS" >/dev/null 2>&1 && PASS 2.1 "secret $JWTS present" || FAIL 2.1 "secret $JWTS missing in $NS: the console mounts it, so console pods can't start"
+if [ -n "$JWTS" ] && [ "$SEC_NS" = no ]; then :
+elif [ -n "$JWTS" ]; then kc -n "$NS" get secret "$JWTS" >/dev/null 2>&1 && PASS 2.1 "secret $JWTS present" || FAIL 2.1 "secret $JWTS missing in $NS: the console mounts it, so console pods can't start"
 else INFO 2.1 "console doesn't mount a JWT signing key (machine auth off, or older operator)"; fi
-kc -n e6operator get secret cp-verifier-shared >/dev/null 2>&1 && PASS 2.1 "secret e6operator/cp-verifier-shared present" \
-  || FAIL 2.1 "secret e6operator/cp-verifier-shared missing (service tokens get 401)"
+if [ "$SEC_OP" = no ]; then WARN 2.1 "this identity can't read Secrets in e6operator: cp-verifier-shared not checked"
+else kc -n e6operator get secret cp-verifier-shared >/dev/null 2>&1 && PASS 2.1 "secret e6operator/cp-verifier-shared present" \
+  || FAIL 2.1 "secret e6operator/cp-verifier-shared missing (service tokens get 401)"; fi
 fi
 
 # ---------- 2.2 Nodes ----------
@@ -406,7 +421,13 @@ canI(){ kc auth can-i "$2" "$3" -n "${4:-$NS}" --as="system:serviceaccount:$1" 2
 # verbs taken from the e6operator-manager ClusterRole and the console's e6crds Role on serverless
 for t in "e6operator:$OPSA create deployments" "e6operator:$OPSA create services" "e6operator:$OPSA patch pods" "e6operator:$OPSA update queryservices.e6data.io/status" \
          "$NS:$CONSA create queryservices.e6data.io" "$NS:$CONSA create metadataservices.e6data.io" "$NS:$CONSA patch namespaceconfigs.e6data.io" "$NS:$CONSA get secrets"; do
-  set -- $t; [ "$(canI "$1" "$2" "$3")" = yes ] && PASS 2.3 "RBAC: ${1#*:} can $2 $3" || FAIL 2.3 "RBAC: ${1#*:} can't $2 $3 in $NS"
+  set -- $t
+  # asking "can X do this" needs permission to impersonate X's service account in X's namespace
+  if ! kc auth can-i impersonate serviceaccounts -n "${1%%:*}" >/dev/null 2>&1; then
+    case " ${NOIMP:-} " in *" ${1%%:*} "*) ;; *) NOIMP="${NOIMP:-} ${1%%:*}"
+      WARN 2.3 "RBAC of ${1#*:} not checked: this identity can't impersonate service accounts in ${1%%:*} (run as an identity that can, for example cluster-admin)";; esac
+    continue; fi
+  [ "$(canI "$1" "$2" "$3")" = yes ] && PASS 2.3 "RBAC: ${1#*:} can $2 $3" || FAIL 2.3 "RBAC: ${1#*:} can't $2 $3 in $NS"
 done
 fi
 
@@ -651,6 +672,7 @@ if [ -n "$CRT" ]; then
   CM=$(kc -n "$NS" get certificates.cert-manager.io -o json 2>/dev/null | jq -r '.items[]|select(.spec.secretName=="envoy-tls")|"\(.metadata.name) \([.status.conditions[]?|select(.type=="Ready")|.status][0])"')
   [ -n "$CM" ] && { set -- $CM; [ "$2" = True ] && PASS 2.6 "renewal: cert-manager Certificate $1 Ready" || FAIL 2.6 "renewal: cert-manager Certificate $1 not Ready"; } \
     || INFO 2.6 "renewal: envoy-tls isn't a cert-manager Certificate (wildcard copied in by the deploy pipeline; renewed by re-running it)"
+elif [ "${SEC_NS:-yes}" = no ]; then INFO 2.6 "certificate secret not read (no access to Secrets); the live HTTPS check below still tests the certificate Envoy serves"
 else FAIL 2.6 "secret envoy-tls missing or empty"; fi
 # live from here: TLS on 443 and TCP on 5432
 for d in $HD; do
