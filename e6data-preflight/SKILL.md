@@ -34,8 +34,9 @@ e6data updates these checks as the platform changes. Before the first check of a
 npx skills update e6data-preflight -y
 ```
 
-If it answers that no installed skill matches, the skill is installed in the other scope: run it again with
-`-g` (installed in the home folder, for example `~/.claude/skills/`) or `-p` (installed in the project's
+If it answers that no installed skill matches, run `npx skills list` (add `-g` for the home folder) and look at
+the skill's **source**: a local folder can't be updated (see below); otherwise it is installed in the other
+scope, so run the update again with `-g` (home folder, for example `~/.claude/skills/`) or `-p` (the project's
 `.claude/skills/`). If the user installed the skill without `npx` (a `git clone`), run `git -C <skill-dir> pull` only when
 `git -C <skill-dir> rev-parse --show-toplevel` prints `<skill-dir>` itself: the skill folder may sit inside the
 user's own project repo, and a pull there would act on their project. A skill installed from a local folder
@@ -57,10 +58,14 @@ Ask for anything missing; never guess a cluster, namespace or account.
      -o custom-columns=NS:.metadata.namespace,TYPE:.spec.workspaceType,SUSPENDED:.spec.suspended
    ```
 
-   - **Suspended workspace:** most after-deploy checks will FAIL only because nothing is running (pods Pending,
-     node pool limit 0, no healthy load balancer backend, engine test unable to connect). Tell the user, and ask
-     them to resume the workspace in the e6data console and wait until it is active before running `part2`,
-     `backend after` or `engine`. If they run them anyway, say that those FAILs are expected while suspended.
+   - **Suspended workspace:** a workspace should be active after deployment, so ask the user to resume (enable)
+     it in the e6data console and run the after-deploy checks again. `part2` still runs every check: results
+     that only happen because nothing is running end in "(because the workspace is suspended: resume it and run
+     again)" and are WARNs; everything else is a real result. Report those two groups separately. `backend
+     after` and `engine` need an active workspace.
+   - **Workspace still starting** (just created or resumed): `part2` waits for it on its own, up to 15 minutes
+     (`WAIT_READY_SECS`), until its pods are created, the metadata services exist, the QueryRouter is Ready and
+     the load balancer answers, printing what it waits for. Run `backend after` and `engine` after `part2`.
    - **TYPE `serverless`** (an e6data-hosted workspace, not In-VPC): put `E6_PREFLIGHT_ALLOW_SERVERLESS=1` in front
      of `backend after`, which otherwise stops with "Wrong CloudPrem target".
 5. **Products** they use or plan to turn on: Metriq, Laminar, both, none.
@@ -96,8 +101,10 @@ runs the after-deploy checks as a pod, with the read-only permissions listed the
 
 ## Step 3: run the checks for their stage
 
-Run each check in the background, wait for it to exit, then read its output. A check takes 1 to 5 minutes; don't
-stop it for taking long. Put `RESULTS_FILE=<name>.txt` in front of a command to also save its result lines
+Run each check in the background, wait for it to exit, then read its output. A check takes 1 to 10 minutes
+(`part1` usually 5 to 8); don't stop it for taking long. Run the checks **one at a time, in the order below**, not
+in parallel: `backend after` needs the workspace `part2` has waited for, and parallel runs on the same cluster
+slow each other down. Put `RESULTS_FILE=<name>.txt` in front of a command to also save its result lines
 (the backend check ignores it: save its output with `| tee backend.txt` instead).
 
 **Before deploy:**
@@ -124,6 +131,10 @@ bash <skill-dir>/preflight.sh laminar-before aws <namespace> <region>    # befor
 bash <skill-dir>/preflight.sh laminar-before azure <namespace>           # before enabling Laminar (Azure)
 bash <skill-dir>/preflight.sh laminar <namespace>                        # after enabling Laminar
 ```
+
+Run `laminar` only once Laminar is turned on: before that it fails with "laminar-controller not found". If the
+user only plans to turn it on, run `laminar-before` now and tell them to run `laminar` afterwards. Likewise run
+`engine` once a cluster and a catalog with a table exist.
 
 `laminar-before` finds the workspace storage on its own; the user can override it in
 `teams/laminar/preflight-<cloud>.env` (copy it from the `.env.template` next to it). It writes and deletes small

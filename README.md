@@ -1,5 +1,8 @@
 # e6data skills
 
+> This repository is generated from e6data's internal repository and updated automatically. Pull requests here
+> can't be merged; to suggest a change, open an issue.
+
 [Agent Skills](https://agentskills.io) from e6data for coding agents such as Claude Code, Codex, Cursor,
 GitHub Copilot and Gemini CLI. A skill tells the agent how to run a task end to end and explain the result.
 
