@@ -1,51 +1,70 @@
 #!/usr/bin/env bash
 # e6data preflight: one command for every check.
 #
-#   ./preflight.sh <check> [arguments]      run a check (see ./preflight.sh help)
-#   ./preflight.sh check-tools aws|azure    only check that the tools are installed
+#   ./preflight.sh pre-install  --cloud aws --cluster <c> --region <r>
+#   ./preflight.sh post-install --cloud aws --cluster <c> --region <r> --namespace <ns>
+#   ./preflight.sh help         every command and flag
 #
 # Before a check runs, it checks that the tools it needs are installed and says
 # how to install any that are missing, so a missing tool never shows up as a
 # confusing check failure. Set PREFLIGHT_SKIP_TOOL_CHECK=1 to skip that.
 # The same commands work in the e6-preflight image, which has every tool.
+# The older command names (part1-aws, part2-azure, laminar-before, check-tools, ...)
+# still work.
 set -euo pipefail
 
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 usage() {
-  cat <<'EOF'
-e6data preflight. Pick a check:
+  cat <<'EOF2'
+e6data preflight
 
-  Before deploy (does this cluster and account support e6data?)
-    part1-aws   <cluster> <region>
-    part1-azure <resource-group> <cluster>
+Usage: ./preflight.sh <command> [flags]
 
-  After deploy (is the e6data workspace healthy?)
-    part2-aws   <cluster> <region> <workspace-namespace>
-    part2-azure <resource-group> <cluster> <workspace-namespace>
+Commands
+  pre-install     Before installing e6data: can this cluster and account run it?
+                  (platform and backend checks)
+  post-install    After installing: is the workspace healthy? (platform and backend checks)
+  metriq          Before turning on Metriq
+  laminar         Before turning on Laminar
+  laminar-health  After turning on Laminar
+  engine          Log in to an e6data cluster and run a test query
+  tools           Check that the tools these checks need are installed
+  help            This help
 
-  Product checks (after deploy)
-    metriq  <workspace-namespace>        before enabling Metriq (PROBE=true adds a test pod)
-    laminar-before aws <workspace-namespace> <region>   before enabling Laminar (storage, identity, RBAC,
-    laminar-before azure <workspace-namespace>          catalog/Kafka if set; RUN_MODE=remote tests as Laminar)
-    laminar <workspace-namespace>        Laminar controller health, after enabling Laminar
-    backend before|after aws|azure ...   backend checks (run "backend --help")
-    engine --host H --cluster C --catalog CAT --database DB --username U --password-file F
-                                         engine query smoke test: log in, SELECT 1, list tables,
-                                         query one (needs a cluster, a catalog and a personal token)
+Flags
+  --cloud aws|azure        pre-install, post-install, laminar, tools
+  --cluster NAME           EKS or AKS cluster name (pre-install, post-install)
+  --region REGION          AWS region (pre-install, post-install, laminar on AWS)
+  --resource-group NAME    Azure resource group of the AKS cluster (pre-install, post-install)
+  --namespace NAME         e6data workspace namespace (post-install, metriq, laminar, laminar-health)
+  --only platform|backend  pre-install / post-install: run only one of the two
+  --context NAME           laminar-health: kubectl context, if not the current one
+  engine flags             --host --cluster --catalog --database --username --token-file
+                           [--table --timeout] (run "engine --help")
 
-  Other
-    check-tools aws|azure   only check that the tools are installed
-    help                    this list
+Examples (AWS)
+  ./preflight.sh pre-install  --cloud aws --cluster my-eks --region us-east-1
+  ./preflight.sh post-install --cloud aws --cluster my-eks --region us-east-1 --namespace my-workspace
+  ./preflight.sh metriq       --namespace my-workspace
+  ./preflight.sh laminar      --cloud aws --region us-east-1 --namespace my-workspace
+  ./preflight.sh laminar-health --namespace my-workspace
+  ./preflight.sh engine --host abc.example.com --cluster c1 --catalog sales --database orders \
+                        --username jane@example.com --token-file ~/.e6data_pat
 
-Run it as ./preflight.sh <check> ...  (or as the last part of the docker command
-when using the e6-preflight image). Results print as PASS / WARN / FAIL lines.
-Set RESULTS_FILE=results.txt to also get them in a file.
+Examples (Azure)
+  ./preflight.sh pre-install  --cloud azure --resource-group my-rg --cluster my-aks
+  ./preflight.sh post-install --cloud azure --resource-group my-rg --cluster my-aks --namespace my-workspace
+  ./preflight.sh laminar      --cloud azure --namespace my-workspace
 
-You need to be logged in to the cloud account (aws / az) and kubectl must point
-at the cluster: aws eks update-kubeconfig --name <cluster> --region <region>,
-or az aks get-credentials -g <resource-group> -n <cluster>.
-EOF
+Results print as PASS / WARN / FAIL / INFO lines with a summary. RESULTS_FILE=results.txt
+also writes them to a file. Optional modes that start one short-lived test pod: EGRESS=1
+(post-install), PROBE=true (metriq), RUN_MODE=remote (laminar).
+
+You need to be signed in to the cloud account (aws / az) and kubectl must point at the
+cluster: aws eks update-kubeconfig --name <cluster> --region <region>, or
+az aks get-credentials -g <resource-group> -n <cluster>.
+EOF2
 }
 
 # --- tool check ---------------------------------------------------------------
@@ -122,20 +141,116 @@ cloud_tools() { # aws|azure -> the cloud CLI(s)
   esac
 }
 
+# --- flags ----------------------------------------------------------------------
+
+CLOUD="" CLUSTER="" REGION="" RG="" NS="" ONLY="" CONTEXT=""
+parse_flags() { # sets the variables above; anything else is an error
+  local f v
+  while [ $# -gt 0 ]; do
+    f=$1; v=""
+    case "$f" in --*=*) v=${f#*=}; f=${f%%=*} ;; esac
+    case "$f" in
+      --cloud|--cluster|--region|--resource-group|--namespace|--only|--context|-n)
+        if [ -z "$v" ]; then [ $# -ge 2 ] || die "$f needs a value"; v=$2; shift; fi ;;
+    esac
+    case "$f" in
+      --cloud) CLOUD=$v ;; --cluster) CLUSTER=$v ;; --region) REGION=$v ;;
+      --resource-group) RG=$v ;; --namespace|-n) NS=$v ;; --only) ONLY=$v ;; --context) CONTEXT=$v ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "unknown flag: $f" ;;
+    esac
+    shift
+  done
+}
+die() { echo "preflight: $*. Run ./preflight.sh help." >&2; exit 2; }
+needv() { [ -n "${!1}" ] || die "$CMD needs $2"; }   # needv VAR --flag
+need_cloud() {
+  needv CLOUD "--cloud aws|azure"
+  case "$CLOUD" in
+    aws) needv CLUSTER --cluster; [ -z "${1:-}" ] || needv REGION --region ;;
+    azure) needv RG --resource-group; needv CLUSTER --cluster ;;
+    *) die "--cloud must be aws or azure, not '$CLOUD'" ;;
+  esac
+}
+
+# run_both <platform-script> <backend stage> <args...>: the platform check, then the backend check.
+# RESULTS_FILE gets the platform verdicts, then the backend's. Exit: the worse of the two.
+run_both() {
+  local stage=$1 rc1=0 rc2=0; shift
+  case "$ONLY" in ""|platform|backend) ;; *) die "--only must be platform or backend" ;; esac
+  if [ "$ONLY" != backend ]; then
+    echo "==== Platform checks ($stage) ===="
+    if [ "$CLOUD" = aws ]; then
+      if [ "$stage" = pre-install ]; then need "${BASE[@]}" "${AWS_P1[@]}"; bash "$D/part1-aws.sh" "$CLUSTER" "$REGION" || rc1=$?
+      else need "${BASE[@]}" aws "${P2[@]}"; bash "$D/part2-aws.sh" "$CLUSTER" "$REGION" "$NS" || rc1=$?; fi
+    else
+      if [ "$stage" = pre-install ]; then need "${BASE[@]}" "${AZ_P1[@]}"; bash "$D/part1-azure.sh" "$RG" "$CLUSTER" || rc1=$?
+      else need "${BASE[@]}" az kubelogin "${P2[@]}"; bash "$D/part2-azure.sh" "$RG" "$CLUSTER" "$NS" || rc1=$?; fi
+    fi
+  fi
+  if [ "$ONLY" != platform ]; then
+    echo; echo "==== Backend checks ($stage) ===="
+    need_python
+    # shellcheck disable=SC2046
+    need kubectl $(cloud_tools "$CLOUD")
+    local bstage=before; [ "$stage" = post-install ] && bstage=after
+    local args=("$bstage" "$CLOUD")
+    if [ "$CLOUD" = aws ]; then args+=("$CLUSTER" "$REGION"); else args+=("$RG" "$CLUSTER"); fi
+    [ "$stage" = post-install ] && args+=("$NS")
+    if [ -n "${RESULTS_FILE:-}" ]; then
+      local out; out=$(mktemp "${TMPDIR:-/tmp}/e6-backend.XXXXXX")
+      bash "$D/teams/backend/backend.sh" "${args[@]}" | tee "$out" || rc2=${PIPESTATUS[0]}
+      grep -E '^(PASS|WARN|FAIL|INFO)\|' "$out" >>"$RESULTS_FILE" || true; rm -f "$out"
+    else
+      bash "$D/teams/backend/backend.sh" "${args[@]}" || rc2=$?
+    fi
+  fi
+  echo
+  echo "==== $stage: platform $( [ "$ONLY" = backend ] && echo skipped || { [ $rc1 = 0 ] && echo no FAIL || echo "exit $rc1, see FAIL lines above"; } ), backend $( [ "$ONLY" = platform ] && echo skipped || { [ $rc2 = 0 ] && echo no FAIL || echo "exit $rc2, see above"; } ) ===="
+  [ $rc1 -ge $rc2 ] && exit $rc1 || exit $rc2
+}
+
 # --- dispatch -------------------------------------------------------------------
 
 cmd=${1:-help}
 [ $# -gt 0 ] && shift
+CMD=$cmd
 
 case "$cmd" in
+  pre-install)
+    parse_flags "$@"; need_cloud region-if-aws
+    run_both pre-install ;;
+  post-install)
+    parse_flags "$@"; need_cloud region-if-aws; needv NS --namespace
+    run_both post-install ;;
+  metriq)
+    if [ $# -ge 1 ] && [ "${1#-}" = "$1" ]; then NS=$1   # older form: metriq <namespace>
+    else parse_flags "$@"; needv NS --namespace; fi
+    need kubectl jq   # it reads the cloud from the workspace and checks aws / az itself
+    WORKSPACE_NAME=$NS FORMAT=${FORMAT:-table} exec "$D/teams/metriq/metriq-preflight.sh" ;;
+  laminar)
+    if [ $# -ge 1 ] && [ "${1#-}" = "$1" ]; then   # older form: laminar <namespace> [context] = health
+      need kubectl jq curl python3; exec "$D/teams/laminar/health-check.sh" "$@"; fi
+    parse_flags "$@"; needv NS --namespace; needv CLOUD "--cloud aws|azure"
+    case "$CLOUD" in
+      aws) needv REGION --region; need kubectl jq curl openssl python3 aws
+           exec "$D/teams/laminar/preflight-aws.sh" "$NS" "$REGION" ${CONTEXT:+"$CONTEXT"} ;;
+      azure) need kubectl jq curl openssl python3 az
+           exec "$D/teams/laminar/preflight-azure.sh" "$NS" ${CONTEXT:+"$CONTEXT"} ;;
+      *) die "--cloud must be aws or azure" ;;
+    esac ;;
+  laminar-health)
+    parse_flags "$@"; needv NS --namespace
+    need kubectl jq curl python3
+    exec "$D/teams/laminar/health-check.sh" "$NS" ${CONTEXT:+"$CONTEXT"} ;;
+  tools)
+    parse_flags "$@"; needv CLOUD "--cloud aws|azure"
+    exec "$0" check-tools "$CLOUD" ;;
+  # older command names, kept so existing scripts and runbooks keep working
   part1-aws)   need "${BASE[@]}" "${AWS_P1[@]}"; exec "$D/part1-aws.sh" "$@" ;;
   part1-azure) need "${BASE[@]}" "${AZ_P1[@]}"; exec "$D/part1-azure.sh" "$@" ;;
   part2-aws)   need "${BASE[@]}" aws "${P2[@]}"; exec "$D/part2-aws.sh" "$@" ;;
   part2-azure) need "${BASE[@]}" az kubelogin "${P2[@]}"; exec "$D/part2-azure.sh" "$@" ;;
-  metriq)
-    [ $# -ge 1 ] || { echo "usage: metriq <workspace-namespace>" >&2; exit 2; }
-    need kubectl jq   # it reads the cloud from the workspace and checks aws / az itself
-    WORKSPACE_NAME=$1 FORMAT=${FORMAT:-table} exec "$D/teams/metriq/metriq-preflight.sh" ;;
   laminar-before)
     case "${1:-}" in
       aws)   [ $# -ge 3 ] || { echo "usage: laminar-before aws <workspace-namespace> <region>" >&2; exit 2; }
@@ -144,26 +259,24 @@ case "$cmd" in
              need kubectl jq curl openssl python3 az; shift; exec "$D/teams/laminar/preflight-azure.sh" "$@" ;;
       *) echo "usage: laminar-before aws <workspace-namespace> <region> | laminar-before azure <workspace-namespace>" >&2; exit 2 ;;
     esac ;;
-  laminar)
-    need kubectl jq curl python3
-    exec "$D/teams/laminar/health-check.sh" "$@" ;;
   backend)
     need_python
     # shellcheck disable=SC2046  # cloud_tools prints one or two tool names
     case "${2:-}" in aws|azure) need kubectl $(cloud_tools "$2") ;; *) need kubectl ;; esac
     exec "$D/teams/backend/backend.sh" "$@" ;;
   engine)
-    [ $# -ge 1 ] || { echo "usage: engine --host H --cluster C --catalog CAT --database DB --username U --password-file F (run \"engine --help\")" >&2; exit 2; }
+    [ $# -ge 1 ] || die "engine needs --host --cluster --catalog --database --username --token-file"
+    args=(); for x in "$@"; do case "$x" in --token-file) args+=(--password-file) ;; --token-file=*) args+=("--password-file=${x#*=}") ;; *) args+=("$x") ;; esac; done
     need curl jq
-    exec "$D/teams/engine/rest-smoke-test.sh" "$@" ;;
+    exec "$D/teams/engine/rest-smoke-test.sh" "${args[@]}" ;;
   check-tools)
     c=${1:-}
     [ -n "$c" ] || { echo "usage: check-tools aws|azure" >&2; exit 2; }
     # shellcheck disable=SC2046
     need "${BASE[@]}" $(cloud_tools "$c") "${P2[@]}"
-    echo "PASS tools: everything part1-$c and part2-$c need is installed."
+    echo "PASS tools: everything pre-install and post-install need on $c is installed."
     if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
-      echo "PASS tools: python3 $(python3 -V 2>&1 | cut -d' ' -f2) for the laminar and backend checks."
+      echo "PASS tools: python3 $(python3 -V 2>&1 | cut -d' ' -f2) for the backend, laminar and laminar-health checks."
     else
       echo "WARN tools: the laminar and backend checks need python3 3.10+ ($(hint python3)); the infra checks do not."
     fi ;;

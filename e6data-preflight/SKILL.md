@@ -7,24 +7,23 @@ description: Run e6data's preflight checks on a customer's own EKS (AWS) or AKS 
 # e6data preflight
 
 One folder, one command (`preflight.sh`), every check. The checks only read, with two exceptions listed under
-[Safety](#safety): a few optional modes start a short-lived test pod, and `laminar-before` writes and deletes test
+[Safety](#safety): a few optional modes start a short-lived test pod, and `laminar` writes and deletes test
 files in the workspace storage. Nothing else in the user's cluster or account is changed.
 `<skill-dir>` below is the folder this SKILL.md is in.
 
 ## The checks
 
-| When | Check | What it answers |
+| Command | When | What it answers |
 |---|---|---|
-| Before deploy | `part1-aws` / `part1-azure` | Can e6data be installed on this cluster and account? |
-| After deploy | `part2-aws` / `part2-azure` | Is the e6data workspace healthy? |
-| After deploy, before enabling Metriq | `metriq` | Does Metriq have what it needs? |
-| After deploy, before enabling Laminar | `laminar-before` | Storage, identity and permissions for Laminar |
-| After enabling Laminar | `laminar` | Is the Laminar controller healthy? |
-| Before and after deploy | `backend before` / `backend after` | Backend (control-plane link, tokens, certificate, versions) |
-| After a cluster and catalog exist | `engine` | Can a user log in and run queries? |
+| `pre-install` | Before installing e6data | Can this cluster and account run e6data? (platform and backend checks) |
+| `post-install` | After installing, workspace active | Is the workspace healthy? (platform and backend checks) |
+| `metriq` | Before turning on Metriq | Does Metriq have what it needs? |
+| `laminar` | Before turning on Laminar | Storage, identity and permissions for Laminar |
+| `laminar-health` | After turning on Laminar | Is the Laminar controller healthy? |
+| `engine` | Once a cluster and a catalog with a table exist | Can a user log in and run queries? |
 
-Platform checks (`part1`, `part2`) are needed by everyone. Run the product checks only for the products the user
-uses or plans to turn on.
+`pre-install` and `post-install` are needed by everyone. Run the product checks only for the products the user uses
+or plans to turn on. `./preflight.sh help` lists every command and flag.
 
 ## Step 0: use the newest checks
 
@@ -59,15 +58,15 @@ Ask for anything missing; never guess a cluster, namespace or account.
    ```
 
    - **Suspended workspace:** a workspace should be active after deployment, so ask the user to resume (enable)
-     it in the e6data console and run the after-deploy checks again. `part2` still runs every check: results
+     it in the e6data console and run the after-deploy checks again. `post-install` still runs every check: results
      that only happen because nothing is running end in "(because the workspace is suspended: resume it and run
-     again)" and are WARNs; everything else is a real result. Report those two groups separately. `backend
-     after` and `engine` need an active workspace.
-   - **Workspace still starting** (just created or resumed): `part2` waits for it on its own, up to 15 minutes
+     again)" and are WARNs; everything else is a real result. Report those two groups separately. The
+     backend part of `post-install` and `engine` need an active workspace.
+   - **Workspace still starting** (just created or resumed): `post-install` waits for it on its own, up to 15 minutes
      (`WAIT_READY_SECS`), until its pods are created, the metadata services exist, the QueryRouter is Ready and
-     the load balancer answers, printing what it waits for. Run `backend after` and `engine` after `part2`.
+     the load balancer answers, printing what it waits for. Run `engine` after `post-install`.
    - **TYPE `serverless`** (an e6data-hosted workspace, not In-VPC): put `E6_PREFLIGHT_ALLOW_SERVERLESS=1` in front
-     of `backend after`, which otherwise stops with "Wrong CloudPrem target".
+     of `post-install`, or its backend part stops with "Wrong CloudPrem target".
 5. **Products** they use or plan to turn on: Metriq, Laminar, both, none.
 6. **Engine test only:** the host, cluster name, catalog, database, username, and the path to a token file (see
    [Engine test](#engine-test)).
@@ -89,7 +88,7 @@ kubectl config current-context                                # must be the clus
 Then check the tools:
 
 ```bash
-bash <skill-dir>/preflight.sh check-tools aws     # or: azure
+bash <skill-dir>/preflight.sh tools --cloud aws     # or: --cloud azure
 ```
 
 If it lists missing tools, show the user the install hints it prints. Don't install anything yourself without
@@ -101,50 +100,47 @@ runs the after-deploy checks as a pod, with the read-only permissions listed the
 
 ## Step 3: run the checks for their stage
 
-Run each check in the background, wait for it to exit, then read its output. A check takes 1 to 10 minutes
-(`part1` usually 5 to 8); don't stop it for taking long. Run the checks **one at a time, in the order below**, not
-in parallel: `backend after` needs the workspace `part2` has waited for, and parallel runs on the same cluster
-slow each other down. Put `RESULTS_FILE=<name>.txt` in front of a command to also save its result lines
-(the backend check ignores it: save its output with `| tee backend.txt` instead).
+Run each check in the background, wait for it to exit, then read its output. A check takes 1 to 15 minutes
+(`pre-install` usually 5 to 8); don't stop it for taking long. Run the checks **one at a time, in this order**, not
+in parallel; parallel runs on the same cluster slow each other down. Put `RESULTS_FILE=<name>.txt` in front of a
+command to also save its result lines.
 
-**Before deploy:**
-
-```bash
-bash <skill-dir>/preflight.sh part1-aws <cluster> <region>
-bash <skill-dir>/preflight.sh part1-azure <resource-group> <cluster>
-bash <skill-dir>/preflight.sh backend before aws <cluster> <region>        # or: backend before azure <resource-group> <cluster>
-```
-
-**After deploy:**
+**1. Before installing e6data:**
 
 ```bash
-bash <skill-dir>/preflight.sh part2-aws <cluster> <region> <namespace>
-bash <skill-dir>/preflight.sh part2-azure <resource-group> <cluster> <namespace>
-bash <skill-dir>/preflight.sh backend after aws <cluster> <region> <namespace>   # or: backend after azure <resource-group> <cluster> <namespace>
+bash <skill-dir>/preflight.sh pre-install --cloud aws --cluster <cluster> --region <region>
+bash <skill-dir>/preflight.sh pre-install --cloud azure --resource-group <resource-group> --cluster <cluster>
 ```
 
-**Product checks, only for the products they use:**
+**2. After installing e6data:**
 
 ```bash
-bash <skill-dir>/preflight.sh metriq <namespace>                         # before enabling Metriq
-bash <skill-dir>/preflight.sh laminar-before aws <namespace> <region>    # before enabling Laminar (AWS)
-bash <skill-dir>/preflight.sh laminar-before azure <namespace>           # before enabling Laminar (Azure)
-bash <skill-dir>/preflight.sh laminar <namespace>                        # after enabling Laminar
+bash <skill-dir>/preflight.sh post-install --cloud aws --cluster <cluster> --region <region> --namespace <namespace>
+bash <skill-dir>/preflight.sh post-install --cloud azure --resource-group <rg> --cluster <cluster> --namespace <namespace>
 ```
 
-Run `laminar` only once Laminar is turned on: before that it fails with "laminar-controller not found". If the
-user only plans to turn it on, run `laminar-before` now and tell them to run `laminar` afterwards. Likewise run
+Each runs the platform checks, then the backend checks, and ends with one line saying which had a FAIL.
+`--only platform` or `--only backend` runs one of the two.
+
+**3. Product checks, only for the products they use:**
+
+```bash
+bash <skill-dir>/preflight.sh metriq --namespace <namespace>                                  # before enabling Metriq
+bash <skill-dir>/preflight.sh laminar --cloud aws --region <region> --namespace <namespace>   # before enabling Laminar (AWS)
+bash <skill-dir>/preflight.sh laminar --cloud azure --namespace <namespace>                   # before enabling Laminar (Azure)
+bash <skill-dir>/preflight.sh laminar-health --namespace <namespace>                          # after enabling Laminar
+```
+
+Run `laminar-health` only once Laminar is turned on: before that it fails with "laminar-controller not found". If
+the user only plans to turn it on, run `laminar` now and tell them to run `laminar-health` afterwards. Likewise run
 `engine` once a cluster and a catalog with a table exist.
 
-`laminar-before` finds the workspace storage on its own; the user can override it in
+`laminar` finds the workspace storage on its own; the user can override it in
 `teams/laminar/preflight-<cloud>.env` (copy it from the `.env.template` next to it). It writes and deletes small
 test files under the Laminar folders of that storage; tell the user before running it. By default (local mode) it
 tests storage with **the user's own login**, not Laminar's: a storage "DENIED" FAIL then means the user's identity
 has no data access, not that Laminar's does. Say so, and offer `RUN_MODE=remote` (tests as Laminar's identity,
 starts one test pod, needs a running workspace) to verify Laminar itself.
-
-The backend after-check accepts only CloudPrem (In-VPC) workspaces. On an e6data serverless workspace, put
-`E6_PREFLIGHT_ALLOW_SERVERLESS=1` in front.
 
 ### Engine test
 
@@ -159,7 +155,7 @@ Then:
 
 ```bash
 bash <skill-dir>/preflight.sh engine --host <host> --cluster <cluster> --catalog <catalog> \
-  --database <database> --username <username> --password-file ~/.e6data_pat
+  --database <database> --username <username> --token-file ~/.e6data_pat
 ```
 
 It writes `report.md` and `report.json` and prints their paths. **It resumes a suspended cluster** (auto-resume),
@@ -185,29 +181,31 @@ that specific change.
 
 - Every check reads only, except these optional modes, which start one short-lived test pod in the workspace
   namespace and delete it afterwards. **Ask the user before using any of them:**
-  - `EGRESS=1` in front of `part2-*` (outbound access from inside the cluster)
+  - `EGRESS=1` in front of `post-install` (outbound access from inside the cluster)
   - `PROBE=true` in front of `metriq` (image pull, outbound access, storage from a pod; may start a node)
-  - `RUN_MODE=remote` in front of `laminar-before` (tests as Laminar's own identity)
-- `laminar-before` writes and deletes small test files in the workspace storage (under its Laminar folders), with
+  - `RUN_MODE=remote` in front of `laminar` (tests as Laminar's own identity)
+- `laminar` writes and deletes small test files in the workspace storage (under its Laminar folders), with
   the user's identity (local mode) or Laminar's (remote mode). Tell the user before running it.
-- `part1` asks AWS for **dry runs** of instance launches and Kubernetes for **server-side dry runs**: nothing is
+- `pre-install` asks AWS for **dry runs** of instance launches and Kubernetes for **server-side dry runs**: nothing is
   created.
 - Never print or repeat a token, key or password. The engine test reads its token from a file only.
 - Work only on the cluster and account the user named. Check `kubectl config current-context` before each check.
 
 ## Using the image
 
-Everything above also runs from the public image `public.ecr.aws/e6data/e6-preflight` (tag `latest`), with every
-tool included. The last part of the command picks the check:
+Everything above also runs from the public image `public.ecr.aws/e6data/e6-preflight:latest`, with every tool
+included. The command after the image name is the same as after `preflight.sh`:
 
 ```bash
-docker run --rm -v ~/.kube:/root/.kube -v ~/.aws:/root/.aws public.ecr.aws/e6data/e6-preflight part1-aws <cluster> <region>
-docker run --rm -v ~/.kube:/root/.kube -v ~/.azure:/root/.azure public.ecr.aws/e6data/e6-preflight part1-azure <resource-group> <cluster>
+docker run --rm --pull always -v ~/.kube:/root/.kube -v ~/.aws:/root/.aws public.ecr.aws/e6data/e6-preflight:latest \
+  pre-install --cloud aws --cluster <cluster> --region <region>
+docker run --rm --pull always -v ~/.kube:/root/.kube -v ~/.azure:/root/.azure public.ecr.aws/e6data/e6-preflight:latest \
+  pre-install --cloud azure --resource-group <resource-group> --cluster <cluster>
 ```
 
 ## Exit codes
 
 `preflight.sh` exits `2` for wrong arguments and `3` when a needed tool is missing. After that, each check sets its
 own exit code (the platform checks exit `1` when there is a FAIL; the backend check exits `2` when its result is
-INCOMPLETE; some product checks always exit `0`), so judge the result by the FAIL lines and the summary, not by
+INCOMPLETE, and `pre-install` / `post-install` return the worse of the two; some product checks always exit `0`), so judge the result by the FAIL lines and the summary, not by
 the exit code alone.

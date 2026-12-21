@@ -5,15 +5,18 @@ that a deployed workspace is healthy (after deploy), and that it is ready for th
 customer turns on (Metriq, Laminar, backend, engine). Everything is in this folder and runs through one
 command, `preflight.sh`. The `e6-preflight` image is this same folder with every tool included.
 
-| Check | When | Who needs it |
+| Command | When | Who needs it |
 |---|---|---|
-| `part1-aws` / `part1-azure` | Before deploy | **Everyone** (platform) |
-| `part2-aws` / `part2-azure` | After deploy | **Everyone** (platform) |
-| `metriq` | After deploy, before enabling Metriq | Only if you use Metriq |
-| `laminar-before` | Before enabling Laminar | Only if you use Laminar |
-| `laminar` | After enabling Laminar | Only if you use Laminar |
-| `backend` | Before and after deploy | Backend team's checks |
-| `engine` | After a cluster and catalog exist | Engine team's query smoke test (needs a personal token) |
+| `pre-install` | Before installing e6data (platform and backend checks) | **Everyone** |
+| `post-install` | After installing (platform and backend checks) | **Everyone** |
+| `metriq` | Before enabling Metriq | Only if you use Metriq |
+| `laminar` | Before enabling Laminar | Only if you use Laminar |
+| `laminar-health` | After enabling Laminar | Only if you use Laminar |
+| `engine` | After a cluster and catalog exist | Query smoke test (needs a personal token) |
+
+Inputs are named flags (`--cloud`, `--cluster`, `--region`, `--resource-group`, `--namespace`);
+`./preflight.sh help` lists them all. The older names (`part1-aws`, `part2-azure`, `laminar-before`,
+`check-tools`, `backend before|after`) still work.
 
 Each check prints PASS / WARN / FAIL / INFO lines and a summary. **Fix every FAIL before moving
 to the next step.** WARN means e6data works with a limit, or something could not be verified.
@@ -49,49 +52,54 @@ az aks get-credentials -g <resource-group> -n <cluster>
 ### Step 3: Check the tools (scripts only; the image has every tool)
 
 ```bash
-./preflight.sh check-tools aws
+./preflight.sh tools --cloud aws
 ```
 
 It lists any missing tool and how to install it (for example `brew install coreutils` on a Mac,
 which has no `timeout`). Every check runs this test first too, so a missing tool is never
 reported as a failed check.
 
-### Step 4: Before deploy (platform, everyone)
+### Step 4: Before installing e6data (everyone)
 
 ```bash
-./preflight.sh part1-aws <cluster> <region>
+./preflight.sh pre-install --cloud aws --cluster <cluster> --region <region>
 ```
 
 ```bash
-./preflight.sh part1-azure <resource-group> <cluster>
+./preflight.sh pre-install --cloud azure --resource-group <resource-group> --cluster <cluster>
 ```
 
-### Step 5: After deploy (platform, everyone)
+It runs the platform checks, then the backend checks, and ends with one line saying which had a FAIL.
+`--only platform` or `--only backend` runs one of them.
+
+### Step 5: After installing e6data (everyone)
 
 ```bash
-./preflight.sh part2-aws <cluster> <region> <namespace>
+./preflight.sh post-install --cloud aws --cluster <cluster> --region <region> --namespace <namespace>
 ```
 
 ```bash
-./preflight.sh part2-azure <resource-group> <cluster> <namespace>
+./preflight.sh post-install --cloud azure --resource-group <resource-group> --cluster <cluster> --namespace <namespace>
 ```
 
-Add `EGRESS=1` in front to also test outbound access from a short-lived pod in the namespace.
+Add `EGRESS=1` in front to also test outbound access from a short-lived pod in the namespace. The backend part
+accepts only CloudPrem workspaces; put `E6_PREFLIGHT_ALLOW_SERVERLESS=1` in front to run it on a serverless
+workspace (for testing).
 
 ### Step 6: Only for the products you use
 
-Each one runs on its own:
+```bash
+./preflight.sh metriq --namespace <namespace>
+```
+
+Before enabling Metriq. `PROBE=true` in front adds a test pod for image pull, outbound access and storage.
 
 ```bash
-./preflight.sh metriq <namespace>
+./preflight.sh laminar --cloud aws --region <region> --namespace <namespace>
 ```
 
 ```bash
-./preflight.sh laminar-before aws <namespace> <region>
-```
-
-```bash
-./preflight.sh laminar-before azure <namespace>
+./preflight.sh laminar --cloud azure --namespace <namespace>
 ```
 
 Before enabling Laminar: storage, identity, Kubernetes permissions (and catalog / Kafka if set in
@@ -99,21 +107,14 @@ Before enabling Laminar: storage, identity, Kubernetes permissions (and catalog 
 uses by default. Add `RUN_MODE=remote` in front to test as Laminar's own identity (one short-lived pod).
 
 ```bash
-./preflight.sh laminar <namespace>
+./preflight.sh laminar-health --namespace <namespace>
 ```
 
 After enabling Laminar: controller health.
 
 ```bash
-./preflight.sh backend after aws <cluster> <region> <namespace>
-```
-
-The backend after-deploy check accepts only CloudPrem workspaces; put `E6_PREFLIGHT_ALLOW_SERVERLESS=1` in front
-to run it on a serverless workspace (for testing).
-
-```bash
 ./preflight.sh engine --host <host> --cluster <cluster> --catalog <catalog> --database <database> \
-  --username <username> --password-file ~/.e6data_pat
+  --username <username> --token-file ~/.e6data_pat
 ```
 
 Engine query smoke test: logs in, runs `SELECT 1`, lists the tables and queries one. It needs a running
@@ -121,8 +122,7 @@ cluster, a catalog with a table, and a personal access token saved in a file
 (`umask 077 && read -rs T && printf '%s' "$T" > ~/.e6data_pat && unset T`). It resumes a suspended cluster.
 It writes `report.md` and `report.json`. Details: `teams/engine/README.md`.
 
-Run `./preflight.sh help` for the full list, and `./preflight.sh backend --help` for the backend
-options.
+Run `./preflight.sh help` for every command and flag.
 
 ## Use it with a coding agent (skill)
 
@@ -148,11 +148,13 @@ agent's skills folder (Claude Code: `~/.claude/skills/`), or ask the agent to fo
 The same commands go at the end of a `docker run`. Mount your kubeconfig and your cloud login:
 
 ```bash
-docker run --rm -v ~/.kube:/root/.kube -v ~/.aws:/root/.aws public.ecr.aws/e6data/e6-preflight:latest part1-aws <cluster> <region>
+docker run --rm --pull always -v ~/.kube:/root/.kube -v ~/.aws:/root/.aws public.ecr.aws/e6data/e6-preflight:latest \
+  pre-install --cloud aws --cluster <cluster> --region <region>
 ```
 
 ```bash
-docker run --rm -v ~/.kube:/root/.kube -v ~/.azure:/root/.azure public.ecr.aws/e6data/e6-preflight:latest part2-azure <resource-group> <cluster> <namespace>
+docker run --rm --pull always -v ~/.kube:/root/.kube -v ~/.azure:/root/.azure public.ecr.aws/e6data/e6-preflight:latest \
+  post-install --cloud azure --resource-group <resource-group> --cluster <cluster> --namespace <namespace>
 ```
 
 It runs on your machine with the access you mount and installs nothing in the cluster.
