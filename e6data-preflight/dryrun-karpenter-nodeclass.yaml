@@ -1,0 +1,67 @@
+# shape of e6data's install template (dummy values) for a server dry run only
+# Workspace Karpenter EC2NodeClass
+# Defines the EC2 instance configuration for workspace compute nodes
+# Generated from nodeclass.yaml.tpl by deploy.sh — do not edit the rendered file.
+#
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  labels:
+    app: e6data
+    e6data-workspace-name: e6spike
+  name: e6spike-nodeclass
+spec:
+  amiSelectorTerms:
+    - alias: al2023@latest
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 100Gi
+        volumeType: gp3
+  # Instance-store NVMe drives are RAID0'd and mounted by nodeadm at
+  # /mnt/k8s-disks/0, which kubelet uses as the backing store for
+  # ephemeral-storage / emptyDir. Pods that need scratch on the NVMe
+  # RAID should mount an emptyDir; hostPath /app/tmp is created by
+  # kubelet's DirectoryOrCreate but lands on the root EBS volume.
+  instanceStorePolicy: RAID0
+  kubelet:
+    maxPods: 110
+    # Eviction + reserved-resource baselines aligned with the values
+    # running on production today. Override via kubectl edit if a
+    # specific workspace needs different limits.
+    evictionHard:
+      memory.available: 5%
+      nodefs.available: 10%
+      nodefs.inodesFree: 10%
+    kubeReserved:
+      cpu: 200m
+      ephemeral-storage: 10Gi
+      memory: 512Mi
+    systemReserved:
+      cpu: 200m
+      ephemeral-storage: 10Gi
+      memory: 512Mi
+  metadataOptions:
+    httpEndpoint: enabled
+    httpProtocolIPv6: disabled
+    httpPutResponseHopLimit: 2
+    httpTokens: required
+  instanceProfile: dummy
+  securityGroupSelectorTerms:
+    - tags:
+        aws:eks:cluster-name: preflight-spike
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: preflight-spike
+  tags:
+    Name: "e6spike"
+    app: "e6data"
+    namespace: "e6spike"
+    type: "product"
+    # Cost allocation tags
+    tenant: "t"
+    workspace_name: "e6spike"
+    workspace_id: "1"
+    created_by: "x"
+    environment: "dev"
+    managed_by: "e6data"

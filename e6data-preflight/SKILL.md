@@ -1,0 +1,202 @@
+---
+name: e6data-preflight
+compatibility: Needs bash, kubectl and jq on the user's machine, plus the AWS CLI (for EKS) or the Azure CLI and kubelogin (for AKS), all logged in by the user. The product checks also need python3 3.10+, curl and openssl. Or Docker, to use the public e6-preflight image that has every tool.
+description: Run e6data's preflight checks on a customer's own EKS (AWS) or AKS (Azure) cluster and explain the results. Before deploy, it checks that the cluster and cloud account can run e6data (Kubernetes version, add-ons, node families, quota, permissions, network). After deploy, it checks that the e6data workspace is healthy, and runs the product checks (Metriq, Laminar, backend, engine query test) for the products the user turns on. Use when someone wants to check whether their cluster is ready for e6data, run e6data preflight, validate an e6data install or workspace, check before enabling Metriq or Laminar, or smoke-test an e6data cluster.
+---
+
+# e6data preflight
+
+One folder, one command (`preflight.sh`), every check. The checks only read, with two exceptions listed under
+[Safety](#safety): a few optional modes start a short-lived test pod, and `laminar-before` writes and deletes test
+files in the workspace storage. Nothing else in the user's cluster or account is changed.
+`<skill-dir>` below is the folder this SKILL.md is in.
+
+## The checks
+
+| When | Check | What it answers |
+|---|---|---|
+| Before deploy | `part1-aws` / `part1-azure` | Can e6data be installed on this cluster and account? |
+| After deploy | `part2-aws` / `part2-azure` | Is the e6data workspace healthy? |
+| After deploy, before enabling Metriq | `metriq` | Does Metriq have what it needs? |
+| After deploy, before enabling Laminar | `laminar-before` | Storage, identity and permissions for Laminar |
+| After enabling Laminar | `laminar` | Is the Laminar controller healthy? |
+| Before and after deploy | `backend before` / `backend after` | Backend (control-plane link, tokens, certificate, versions) |
+| After a cluster and catalog exist | `engine` | Can a user log in and run queries? |
+
+Platform checks (`part1`, `part2`) are needed by everyone. Run the product checks only for the products the user
+uses or plans to turn on.
+
+## Step 0: use the newest checks
+
+e6data updates these checks as the platform changes. Before the first check of a session, update the skill:
+
+```bash
+npx skills update e6data-preflight -y
+```
+
+If it answers that no installed skill matches, the skill is installed in the other scope: run it again with
+`-g` (installed in the home folder, for example `~/.claude/skills/`) or `-p` (installed in the project's
+`.claude/skills/`). If the user installed the skill without `npx` (a `git clone`), run `git -C <skill-dir> pull` only when
+`git -C <skill-dir> rev-parse --show-toplevel` prints `<skill-dir>` itself: the skill folder may sit inside the
+user's own project repo, and a pull there would act on their project. A skill installed from a local folder
+(`npx skills list` shows a local path as its source) can't be updated. In any of these cases (no Node.js, no
+network, local source), carry on with the installed copy and tell the user the checks may not be the newest. Re-read this SKILL.md after an update, since it may have
+changed.
+
+## Step 1: find out where the user is
+
+Ask for anything missing; never guess a cluster, namespace or account.
+
+1. **Cloud:** AWS (EKS) or Azure (AKS).
+2. **Stage:** before e6data is installed, or after.
+3. **Cluster:** AWS: cluster name and region. Azure: resource group and cluster name.
+4. **After deploy:** the workspace namespace. Look it up, with its state, rather than asking:
+
+   ```bash
+   kubectl get namespaceconfigs.e6data.io -A \
+     -o custom-columns=NS:.metadata.namespace,TYPE:.spec.workspaceType,SUSPENDED:.spec.suspended
+   ```
+
+   - **Suspended workspace:** most after-deploy checks will FAIL only because nothing is running (pods Pending,
+     node pool limit 0, no healthy load balancer backend, engine test unable to connect). Tell the user, and ask
+     them to resume the workspace in the e6data console and wait until it is active before running `part2`,
+     `backend after` or `engine`. If they run them anyway, say that those FAILs are expected while suspended.
+   - **TYPE `serverless`** (an e6data-hosted workspace, not In-VPC): put `E6_PREFLIGHT_ALLOW_SERVERLESS=1` in front
+     of `backend after`, which otherwise stops with "Wrong CloudPrem target".
+5. **Products** they use or plan to turn on: Metriq, Laminar, both, none.
+6. **Engine test only:** the host, cluster name, catalog, database, username, and the path to a token file (see
+   [Engine test](#engine-test)).
+
+## Step 2: check the user's access and tools
+
+The user logs in to their cloud themselves, in their own terminal. Never ask for passwords, keys or tokens in chat.
+If the user already has a kubeconfig for the cluster, use it (`export KUBECONFIG=<file>` in each command) instead
+of writing a new one.
+
+```bash
+aws sts get-caller-identity                                   # AWS: who am I
+aws eks update-kubeconfig --name <cluster> --region <region>  # AWS: point kubectl at the cluster
+az account show                                               # Azure: who am I
+az aks get-credentials -g <resource-group> -n <cluster>       # Azure: point kubectl at the cluster
+kubectl config current-context                                # must be the cluster being checked
+```
+
+Then check the tools:
+
+```bash
+bash <skill-dir>/preflight.sh check-tools aws     # or: azure
+```
+
+If it lists missing tools, show the user the install hints it prints. Don't install anything yourself without
+asking. If the user has Docker but not the tools, use the image instead (see [Using the image](#using-the-image)).
+
+If kubectl can't reach the cluster from this machine at all (private API, no VPN or jump host), these checks
+can't run from here. Point the user to the in-cluster Job in `README.md` ("Running inside the cluster"): it
+runs the after-deploy checks as a pod, with the read-only permissions listed there.
+
+## Step 3: run the checks for their stage
+
+Run each check in the background, wait for it to exit, then read its output. A check takes 1 to 5 minutes; don't
+stop it for taking long. Put `RESULTS_FILE=<name>.txt` in front of a command to also save its result lines
+(the backend check ignores it: save its output with `| tee backend.txt` instead).
+
+**Before deploy:**
+
+```bash
+bash <skill-dir>/preflight.sh part1-aws <cluster> <region>
+bash <skill-dir>/preflight.sh part1-azure <resource-group> <cluster>
+bash <skill-dir>/preflight.sh backend before aws <cluster> <region>        # or: backend before azure <resource-group> <cluster>
+```
+
+**After deploy:**
+
+```bash
+bash <skill-dir>/preflight.sh part2-aws <cluster> <region> <namespace>
+bash <skill-dir>/preflight.sh part2-azure <resource-group> <cluster> <namespace>
+bash <skill-dir>/preflight.sh backend after aws <cluster> <region> <namespace>   # or: backend after azure <resource-group> <cluster> <namespace>
+```
+
+**Product checks, only for the products they use:**
+
+```bash
+bash <skill-dir>/preflight.sh metriq <namespace>                         # before enabling Metriq
+bash <skill-dir>/preflight.sh laminar-before aws <namespace> <region>    # before enabling Laminar (AWS)
+bash <skill-dir>/preflight.sh laminar-before azure <namespace>           # before enabling Laminar (Azure)
+bash <skill-dir>/preflight.sh laminar <namespace>                        # after enabling Laminar
+```
+
+`laminar-before` finds the workspace storage on its own; the user can override it in
+`teams/laminar/preflight-<cloud>.env` (copy it from the `.env.template` next to it). It writes and deletes small
+test files under the Laminar folders of that storage; tell the user before running it. By default (local mode) it
+tests storage with **the user's own login**, not Laminar's: a storage "DENIED" FAIL then means the user's identity
+has no data access, not that Laminar's does. Say so, and offer `RUN_MODE=remote` (tests as Laminar's identity,
+starts one test pod, needs a running workspace) to verify Laminar itself.
+
+The backend after-check accepts only CloudPrem (In-VPC) workspaces. On an e6data serverless workspace, put
+`E6_PREFLIGHT_ALLOW_SERVERLESS=1` in front.
+
+### Engine test
+
+Needs an e6data cluster and a catalog with at least one table, and a personal access token that the user creates in
+the e6data console. The user saves the token to a file in their own terminal:
+
+```bash
+umask 077 && read -rs T && printf '%s' "$T" > ~/.e6data_pat && unset T    # paste the token, press Enter
+```
+
+Then:
+
+```bash
+bash <skill-dir>/preflight.sh engine --host <host> --cluster <cluster> --catalog <catalog> \
+  --database <database> --username <username> --password-file ~/.e6data_pat
+```
+
+It writes `report.md` and `report.json` and prints their paths. **It resumes a suspended cluster** (auto-resume),
+and the cluster stays up afterwards: tell the user before running it on a suspended cluster. Remind them to delete
+the token file afterwards (`rm ~/.e6data_pat`). Details: `teams/engine/README.md`.
+
+## Step 4: report the results
+
+Most checks print lines like `PASS|1.3|...`, `WARN|...`, `FAIL|...`, `INFO|...`, then a summary. Give the user:
+
+1. **Per check:** how many PASS, WARN, FAIL.
+2. **Every FAIL**, in plain words: what is wrong and the fix the line gives. A FAIL must be fixed before installing
+   (before deploy) or before the workspace is used (after deploy).
+3. **Every WARN**: what it means for e6data and whether it needs action. Some WARNs only mean "not checked" (for
+   example Metriq 3.6 to 3.10 without `PROBE=true`); say so.
+4. **INFO lines** only when they matter to the user's question.
+5. Where the result files are.
+
+Report what the checks found. Don't change the user's cluster or account to fix a FAIL unless the user asks for
+that specific change.
+
+## Safety
+
+- Every check reads only, except these optional modes, which start one short-lived test pod in the workspace
+  namespace and delete it afterwards. **Ask the user before using any of them:**
+  - `EGRESS=1` in front of `part2-*` (outbound access from inside the cluster)
+  - `PROBE=true` in front of `metriq` (image pull, outbound access, storage from a pod; may start a node)
+  - `RUN_MODE=remote` in front of `laminar-before` (tests as Laminar's own identity)
+- `laminar-before` writes and deletes small test files in the workspace storage (under its Laminar folders), with
+  the user's identity (local mode) or Laminar's (remote mode). Tell the user before running it.
+- `part1` asks AWS for **dry runs** of instance launches and Kubernetes for **server-side dry runs**: nothing is
+  created.
+- Never print or repeat a token, key or password. The engine test reads its token from a file only.
+- Work only on the cluster and account the user named. Check `kubectl config current-context` before each check.
+
+## Using the image
+
+Everything above also runs from the public image `public.ecr.aws/e6data/e6-preflight` (tag `latest`), with every
+tool included. The last part of the command picks the check:
+
+```bash
+docker run --rm -v ~/.kube:/root/.kube -v ~/.aws:/root/.aws public.ecr.aws/e6data/e6-preflight part1-aws <cluster> <region>
+docker run --rm -v ~/.kube:/root/.kube -v ~/.azure:/root/.azure public.ecr.aws/e6data/e6-preflight part1-azure <resource-group> <cluster>
+```
+
+## Exit codes
+
+`preflight.sh` exits `2` for wrong arguments and `3` when a needed tool is missing. After that, each check sets its
+own exit code (the platform checks exit `1` when there is a FAIL; the backend check exits `2` when its result is
+INCOMPLETE; some product checks always exit `0`), so judge the result by the FAIL lines and the summary, not by
+the exit code alone.

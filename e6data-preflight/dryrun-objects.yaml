@@ -1,0 +1,17 @@
+# Server-side dry run: what e6data would create, shaped like our serverless objects.
+# Nothing is saved. Their admission policies / webhooks answer as if we installed.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e6-preflight-dryrun
+  labels: {app.kubernetes.io/part-of: e6data}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: e6-preflight-dryrun}
+rules: [{apiGroups: ["e6data.io"], resources: ["*"], verbs: ["get","list","watch"]}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: {name: e6-preflight-dryrun}
+webhooks: []

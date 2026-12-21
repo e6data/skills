@@ -1,0 +1,62 @@
+# shape of e6data's install template (dummy values) for a server dry run only
+# Workspace Karpenter NodePool
+# Provisions compute nodes for workspace workloads with workspace-specific taints
+# Generated from nodepool.yaml.tpl — do not edit the rendered file.
+#
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  labels:
+    workspace-name: e6spike
+    mode: poc
+    type: e6spike
+  name: e6spike-nodepool
+spec:
+  disruption:
+    budgets:
+      - nodes: 100%
+        reasons:
+          - Empty
+      - nodes: 100%
+        reasons:
+          - Underutilized
+      - nodes: "0"
+        reasons:
+          - Drifted
+    consolidateAfter: 30s
+    consolidationPolicy: WhenEmptyOrUnderutilized
+  limits:
+    cpu: 8
+  template:
+    metadata:
+      labels:
+        workspace-name: e6spike
+        mode: poc
+        type: e6spike
+    spec:
+      expireAfter: Never
+      nodeClassRef:
+        group: karpenter.azure.com
+        kind: AKSNodeClass
+        name: e6spike-nodeclass
+      requirements:
+        - key: karpenter.azure.com/sku-family
+          operator: In
+          values:
+            - D
+            - E
+            - F
+            - L
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values:
+            - on-demand
+            - spot
+        - key: kubernetes.io/arch
+          operator: In
+          values:
+            - arm64
+      taints:
+        - effect: NoSchedule
+          key: workspace-name
+          value: e6spike

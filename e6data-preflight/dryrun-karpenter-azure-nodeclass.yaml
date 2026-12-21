@@ -1,0 +1,25 @@
+# shape of e6data's install template (dummy values) for a server dry run only
+# Workspace Karpenter AKSNodeClass
+# Defines the Azure instance configuration for workspace compute nodes
+# Generated from nodeclass.yaml.tpl — do not edit the rendered file.
+#
+apiVersion: karpenter.azure.com/v1beta1
+kind: AKSNodeClass
+metadata:
+  labels:
+    app: e6data
+    e6data-workspace-name: e6spike
+  name: e6spike-nodeclass
+spec:
+  imageFamily: Ubuntu2204
+  instanceStorePolicy: RAID0
+  osDiskSizeGB: 64
+  tags:
+    Name: e6spike
+    app: e6data
+    namespace: e6spike
+    type: product
+    ManagedBy: karpenter
+    tenant: t
+    created_by: x
+    environment: dev

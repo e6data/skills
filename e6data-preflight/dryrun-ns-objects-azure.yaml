@@ -1,0 +1,54 @@
+# Azure shapes of our namespaced objects (e6data's install), for a server dry run only.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: e6-preflight-dryrun
+  annotations: {azure.workload.identity/client-id: "00000000-0000-0000-0000-000000000000"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: e6-preflight-dryrun}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: e6-preflight-dryrun}}
+  template:
+    metadata: {labels: {app: e6-preflight-dryrun, azure.workload.identity/use: "true"}}
+    spec:
+      serviceAccountName: e6-preflight-dryrun
+      nodeSelector: {kubernetes.io/arch: arm64}
+      tolerations:
+        - {key: workspace-name, operator: Exists, effect: NoSchedule}
+        - {key: e6data-node-type, operator: Equal, value: platform, effect: NoSchedule}
+      containers:
+        - name: c
+          image: e6labs.azurecr.io/e6data/e6-preflight:dryrun
+          resources: {requests: {cpu: "4", memory: 16Gi}, limits: {memory: 16Gi}}
+          volumeMounts: [{name: tmp, mountPath: /app/tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+# Envoy-shaped Service on Azure: internal Standard LB
+apiVersion: v1
+kind: Service
+metadata:
+  name: e6-preflight-dryrun
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+    service.beta.kubernetes.io/azure-load-balancer-health-probe-protocol: tcp
+spec:
+  type: LoadBalancer
+  selector: {app: e6-preflight-dryrun}
+  ports: [{name: https, port: 443, targetPort: 8443}, {name: pg, port: 5432, targetPort: 5432}]
+---
+# bare Pod (pod-level webhooks/policies), with Workload Identity label and a hostPath like nvme=true
+apiVersion: v1
+kind: Pod
+metadata: {name: e6-preflight-dryrun, labels: {app: e6-preflight-dryrun, azure.workload.identity/use: "true"}}
+spec:
+  nodeSelector: {kubernetes.io/arch: arm64}
+  tolerations: [{key: workspace-name, operator: Exists, effect: NoSchedule}]
+  containers:
+    - name: c
+      image: e6labs.azurecr.io/e6data/e6-preflight:dryrun
+      resources: {requests: {cpu: "8", memory: 16Gi}, limits: {cpu: "8", memory: 16Gi}}   # smallest engine pod in our releases: LimitRange / ResourceQuota admission judges it
+      volumeMounts: [{name: tmp, mountPath: /app/tmp}]
+  volumes: [{name: tmp, hostPath: {path: /app/tmp, type: DirectoryOrCreate}}]

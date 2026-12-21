@@ -1,0 +1,56 @@
+# Needs the namespace to exist, so it is dry-run in "default" with our pod shape.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: e6-preflight-dryrun
+  annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/e6-preflight-dryrun"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: e6-preflight-dryrun}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: e6-preflight-dryrun}}
+  template:
+    metadata: {labels: {app: e6-preflight-dryrun}}
+    spec:
+      serviceAccountName: e6-preflight-dryrun
+      nodeSelector: {kubernetes.io/arch: arm64}
+      tolerations:
+        - {key: workspace-name, operator: Exists, effect: NoSchedule}
+        - {key: e6data-node-type, operator: Equal, value: platform, effect: NoSchedule}
+      containers:
+        - name: c
+          image: 298655976287.dkr.ecr.us-east-1.amazonaws.com/e6-preflight:dryrun
+          resources: {requests: {cpu: "4", memory: 16Gi}, limits: {memory: 16Gi}}
+          volumeMounts: [{name: tmp, mountPath: /app/tmp}]
+      volumes:
+        # engine scratch dir is a hostPath on AWS/Azure (e6-operator shared/resources.go hostPathTmpPath)
+        - {name: tmp, hostPath: {path: /app/tmp, type: DirectoryOrCreate}}
+---
+# Envoy-shaped Service (e6data's install): NLB, IP targets
+apiVersion: v1
+kind: Service
+metadata:
+  name: e6-preflight-dryrun
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+spec:
+  type: LoadBalancer
+  selector: {app: e6-preflight-dryrun}
+  ports: [{name: https, port: 443, targetPort: 8443}, {name: pg, port: 5432, targetPort: 5432}]
+---
+# bare Pod: pod-level webhooks / policies only fire on Pods, not on Deployments
+apiVersion: v1
+kind: Pod
+metadata: {name: e6-preflight-dryrun, labels: {app: e6-preflight-dryrun}}
+spec:
+  nodeSelector: {kubernetes.io/arch: arm64}
+  tolerations: [{key: workspace-name, operator: Exists, effect: NoSchedule}]
+  containers:
+    - name: c
+      image: 298655976287.dkr.ecr.us-east-1.amazonaws.com/e6-preflight:dryrun
+      resources: {requests: {cpu: "8", memory: 16Gi}, limits: {cpu: "8", memory: 16Gi}}   # smallest engine pod in our releases: LimitRange / ResourceQuota admission judges it
+      volumeMounts: [{name: tmp, mountPath: /app/tmp}]
+  volumes: [{name: tmp, hostPath: {path: /app/tmp, type: DirectoryOrCreate}}]

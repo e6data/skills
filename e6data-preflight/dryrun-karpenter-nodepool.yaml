@@ -1,0 +1,64 @@
+# shape of e6data's install template (dummy values) for a server dry run only
+# Workspace Karpenter NodePool
+# Provisions compute nodes for workspace workloads with workspace-specific taints
+# Generated from nodepool.yaml.tpl by deploy.sh — do not edit the rendered file.
+# trigger: enable metriq RBAC + envoy service LoadBalancer
+# TEST: K8S-WS-YAML - Workspace YAML change should trigger ALL workspaces
+#
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  labels:
+    workspace-name: e6spike
+    mode: poc
+    type: e6spike
+  name: e6spike-nodepool
+spec:
+  disruption:
+    budgets:
+      - nodes: 100%
+        reasons:
+          - Empty
+      - nodes: 100%
+        reasons:
+          - Underutilized
+      - nodes: "0"
+        reasons:
+          - Drifted
+    consolidateAfter: 30s
+    consolidationPolicy: WhenEmptyOrUnderutilized
+  limits:
+    cpu: 100
+  template:
+    metadata:
+      labels:
+        workspace-name: e6spike
+        mode: poc
+        type: e6spike
+    spec:
+      expireAfter: Never
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: e6spike-nodeclass
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values:
+            - arm64
+        - key: karpenter.k8s.aws/instance-family
+          operator: In
+          values:
+            - r8gd
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values:
+            - us-west-1b
+        - key: karpenter.k8s.aws/instance-size
+          operator: NotIn
+          values:
+            - metal
+      taints:
+        - effect: NoSchedule
+          key: workspace-name
+          value: e6spike
