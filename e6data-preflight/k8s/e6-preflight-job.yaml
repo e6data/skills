@@ -16,7 +16,7 @@
 # server-side dry runs that save nothing. The Job can't read Secrets or impersonate
 # service accounts, so those few rows report "not checked" (see the optional rule below).
 #
-# Before-deploy checks (part1-*) also verify that the identity running them can
+# Before-install checks (pre-install) also verify that the identity running them can
 # install e6data, so run those from the installer's machine with `docker run`
 # rather than from this read-only Job.
 apiVersion: v1
@@ -131,17 +131,15 @@ spec:
           image: public.ecr.aws/e6data/e6-preflight:latest
           imagePullPolicy: Always               # every run uses the newest checks
           # Pick one check (same commands as `docker run`):
-          #   [part2-aws, <cluster>, <region>, WORKSPACE_NAMESPACE]
-          #   [part2-azure, <resource-group>, <cluster>, WORKSPACE_NAMESPACE]
-          #   [metriq, WORKSPACE_NAMESPACE]
-          #   [laminar-before, aws, WORKSPACE_NAMESPACE, <region>]   (add env RUN_MODE=remote: tests
-          #   [laminar-before, azure, WORKSPACE_NAMESPACE]            as Laminar's identity, no storage
-          #                                                           rights needed on this identity)
-          #   [laminar, WORKSPACE_NAMESPACE]
-          #   [backend, after, aws, <cluster>, <region>, WORKSPACE_NAMESPACE]
-          args: [part2-aws, "<cluster>", "<region>", WORKSPACE_NAMESPACE]
+          #   [post-install, --cloud, aws, --cluster, "<cluster>", --region, "<region>", --namespace, WORKSPACE_NAMESPACE]
+          #   [post-install, --cloud, azure, --resource-group, "<rg>", --cluster, "<cluster>", --namespace, WORKSPACE_NAMESPACE]
+          #   [metriq, --namespace, WORKSPACE_NAMESPACE]
+          #   [laminar, --cloud, aws, --region, "<region>", --namespace, WORKSPACE_NAMESPACE]   (add env RUN_MODE=remote
+          #   [laminar, --cloud, azure, --namespace, WORKSPACE_NAMESPACE]                        to test as Laminar's identity)
+          #   [laminar-health, --namespace, WORKSPACE_NAMESPACE]
+          args: [post-install, --cloud, aws, --cluster, "<cluster>", --region, "<region>", --namespace, WORKSPACE_NAMESPACE]
           env:
-            - {name: EGRESS, value: "1"}        # part2: also run the outbound test pod
+            - {name: EGRESS, value: "1"}        # post-install: also run the outbound test pod
             # - {name: AZURE_SUBSCRIPTION_ID, value: "<subscription-id>"}
           securityContext:
             allowPrivilegeEscalation: false
