@@ -134,8 +134,13 @@ spec:
           #   [post-install, --cloud, aws, --cluster, "<cluster>", --region, "<region>", --namespace, WORKSPACE_NAMESPACE]
           #   [post-install, --cloud, azure, --resource-group, "<rg>", --cluster, "<cluster>", --namespace, WORKSPACE_NAMESPACE]
           #   [metriq, --namespace, WORKSPACE_NAMESPACE]
-          #   [laminar, --cloud, aws, --region, "<region>", --namespace, WORKSPACE_NAMESPACE]   (add env RUN_MODE=remote
-          #   [laminar, --cloud, azure, --namespace, WORKSPACE_NAMESPACE]                        to test as Laminar's identity)
+          #   [laminar, --cloud, aws, --region, "<region>", --namespace, WORKSPACE_NAMESPACE]
+          #   [laminar, --cloud, azure, --namespace, WORKSPACE_NAMESPACE]
+          #     In this Job, laminar's storage rows write test files with THIS pod's read-only identity, so they
+          #     fail even when Laminar has access: they test the Job, not Laminar. RUN_MODE=remote doesn't work
+          #     here (it needs to create a ConfigMap, which this Role doesn't allow, and pulls amazon/aws-cli).
+          #     To test as Laminar's own identity, run `RUN_MODE=remote ./preflight.sh laminar ...` (or the
+          #     skill / docker run) from a machine, as someone who can create a pod and a ConfigMap there.
           #   [laminar-health, --namespace, WORKSPACE_NAMESPACE]
           args: [post-install, --cloud, aws, --cluster, "<cluster>", --region, "<region>", --namespace, WORKSPACE_NAMESPACE]
           env:
