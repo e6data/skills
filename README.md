@@ -6,9 +6,11 @@
 [Agent Skills](https://agentskills.io) from e6data for coding agents such as Claude Code, Codex, Cursor,
 GitHub Copilot and Gemini CLI. A skill tells the agent how to run a task end to end and explain the result.
 
+<!-- SKILLS-TABLE:START -->
 | Skill | What it does |
 |---|---|
-| [`e6data-preflight`](e6data-preflight/) | Checks that your EKS (AWS) or AKS (Azure) cluster and cloud account are ready for e6data before the install, that your workspace is healthy after it, and that it is ready for the products you turn on (Metriq, Laminar, backend, engine). |
+| [`e6data-preflight`](e6data-preflight/) | Run e6data's preflight checks on a customer's own EKS (AWS) or AKS (Azure) cluster and explain the results. |
+<!-- SKILLS-TABLE:END -->
 
 ## Install
 
@@ -17,6 +19,8 @@ You need [Node.js](https://nodejs.org) (for `npx`) and a coding agent.
 ```bash
 npx skills add e6data/skills --skill e6data-preflight
 ```
+
+Each skill installs the same way: `npx skills add e6data/skills --skill <skill>`, with a skill name from the table.
 
 It detects the agents on your machine and asks which ones to install the skill to. Add `-g` to install it for
 all your projects instead of the current one.
