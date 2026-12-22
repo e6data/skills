@@ -9,6 +9,7 @@ GitHub Copilot and Gemini CLI. A skill tells the agent how to run a task end to 
 <!-- SKILLS-TABLE:START -->
 | Skill | What it does |
 |---|---|
+| [`e6data-invpc`](e6data-invpc/) | Answer questions about running e6data In Your VPC (In-VPC, also called CloudPrem or BYOC) on AWS (EKS) or Azure (AKS), from e6data's public documentation, and write install automation from it. |
 | [`e6data-preflight`](e6data-preflight/) | Run e6data's preflight checks on a customer's own EKS (AWS) or AKS (Azure) cluster and explain the results. |
 <!-- SKILLS-TABLE:END -->
 
