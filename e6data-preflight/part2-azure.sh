@@ -336,8 +336,14 @@ spec:
   tolerations: $(jq -c '.spec.tolerations // []' <<<"$NSC")
   containers: [{name: c, image: mcr.microsoft.com/azurelinux/busybox:1.36, command: ["true"], resources: {requests: {cpu: 100m, memory: 64Mi}}}]
 EOF
-  out=$(kc create --dry-run=server -f "$TMP/pod.yaml" 2>&1)
-  [ $? = 0 ] && PASS 2.2 "dry run: a pod on NodePool $NP passes admission" || FAIL 2.2 "dry run of a pod on NodePool $NP rejected: $(tail -1 <<<"$out" | cut -c1-220)"
+  # the dry run needs our own right to create pods here; without it Kubernetes refuses before admission runs,
+  # which says nothing about the cluster: report "not checked" instead of a false FAIL
+  if ! kc auth can-i create pods -n "$NS" >/dev/null 2>&1; then
+    WARN 2.2 "admission dry run not checked: this identity can't create pods in $NS (run as an identity that can before treating it as a cluster problem)"
+  else
+    out=$(kc create --dry-run=server -f "$TMP/pod.yaml" 2>&1)
+    [ $? = 0 ] && PASS 2.2 "dry run: a pod on NodePool $NP passes admission" || FAIL 2.2 "dry run of a pod on NodePool $NP rejected: $(tail -1 <<<"$out" | cut -c1-220)"
+  fi
 fi
 fi
 

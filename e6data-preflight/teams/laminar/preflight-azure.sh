@@ -311,40 +311,49 @@ ENDJSON
 
         SA_REF="system:serviceaccount:${NAMESPACE}:${CONTROLLER_SA}"
 
-        MISSING_POD=""
-        for verb in get list create delete deletecollection; do
-            if [[ "$($K auth can-i $verb pod -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
-                MISSING_POD="$MISSING_POD $verb"
-            fi
-        done
-        if [[ -z "$MISSING_POD" ]]; then
-            v PASS 6.2 "Pod RBAC — controller SA can get/list/create/delete/deletecollection Pods"
+        # 6.2-6.4 ask "can the controller do X" (kubectl auth can-i --as), which needs permission to
+        # impersonate service accounts here. Without it the answer is an error, not "no": report "not
+        # checked" instead of a false FAIL (for example the read-only in-cluster Job).
+        if ! $K auth can-i impersonate serviceaccounts -n "$NAMESPACE" >/dev/null 2>&1; then
+            for c in 6.2 6.3 6.4; do
+                v WARN $c "controller RBAC not checked: this identity can't impersonate service accounts in '${NAMESPACE}' (run as an identity that can, for example cluster-admin, before changing the controller's permissions)"
+            done
         else
-            v FAIL 6.2 "Pod RBAC — controller SA missing:${MISSING_POD}"
-        fi
+            MISSING_POD=""
+            for verb in get list create delete deletecollection; do
+                if [[ "$($K auth can-i $verb pod -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
+                    MISSING_POD="$MISSING_POD $verb"
+                fi
+            done
+            if [[ -z "$MISSING_POD" ]]; then
+                v PASS 6.2 "Pod RBAC — controller SA can get/list/create/delete/deletecollection Pods"
+            else
+                v FAIL 6.2 "Pod RBAC — controller SA missing:${MISSING_POD}"
+            fi
 
-        MISSING_SVC=""
-        for verb in get create patch delete; do
-            if [[ "$($K auth can-i $verb service -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
-                MISSING_SVC="$MISSING_SVC $verb"
+            MISSING_SVC=""
+            for verb in get create patch delete; do
+                if [[ "$($K auth can-i $verb service -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
+                    MISSING_SVC="$MISSING_SVC $verb"
+                fi
+            done
+            if [[ -z "$MISSING_SVC" ]]; then
+                v PASS 6.3 "Service RBAC — controller SA can get/create/patch/delete Services"
+            else
+                v FAIL 6.3 "Service RBAC — controller SA missing:${MISSING_SVC}"
             fi
-        done
-        if [[ -z "$MISSING_SVC" ]]; then
-            v PASS 6.3 "Service RBAC — controller SA can get/create/patch/delete Services"
-        else
-            v FAIL 6.3 "Service RBAC — controller SA missing:${MISSING_SVC}"
-        fi
 
-        MISSING_CM=""
-        for verb in get create delete; do
-            if [[ "$($K auth can-i $verb configmap -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
-                MISSING_CM="$MISSING_CM $verb"
+            MISSING_CM=""
+            for verb in get create delete; do
+                if [[ "$($K auth can-i $verb configmap -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
+                    MISSING_CM="$MISSING_CM $verb"
+                fi
+            done
+            if [[ -z "$MISSING_CM" ]]; then
+                v PASS 6.4 "ConfigMap RBAC — controller SA can get/create/delete ConfigMaps"
+            else
+                v FAIL 6.4 "ConfigMap RBAC — controller SA missing:${MISSING_CM}"
             fi
-        done
-        if [[ -z "$MISSING_CM" ]]; then
-            v PASS 6.4 "ConfigMap RBAC — controller SA can get/create/delete ConfigMaps"
-        else
-            v FAIL 6.4 "ConfigMap RBAC — controller SA missing:${MISSING_CM}"
         fi
     fi
 
@@ -971,40 +980,49 @@ else
 
     SA_REF="system:serviceaccount:${NAMESPACE}:${CONTROLLER_SA}"
 
-    MISSING_POD=""
-    for verb in get list create delete deletecollection; do
-        if [[ "$($K auth can-i $verb pod -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
-            MISSING_POD="$MISSING_POD $verb"
-        fi
-    done
-    if [[ -z "$MISSING_POD" ]]; then
-        v PASS 6.2 "Pod RBAC — controller SA can get/list/create/delete/deletecollection Pods"
+    # 6.2-6.4 ask "can the controller do X" (kubectl auth can-i --as), which needs permission to
+    # impersonate service accounts here. Without it the answer is an error, not "no": report "not
+    # checked" instead of a false FAIL (for example the read-only in-cluster Job).
+    if ! $K auth can-i impersonate serviceaccounts -n "$NAMESPACE" >/dev/null 2>&1; then
+        for c in 6.2 6.3 6.4; do
+            v WARN $c "controller RBAC not checked: this identity can't impersonate service accounts in '${NAMESPACE}' (run as an identity that can, for example cluster-admin, before changing the controller's permissions)"
+        done
     else
-        v FAIL 6.2 "Pod RBAC — controller SA missing:${MISSING_POD}"
-    fi
+        MISSING_POD=""
+        for verb in get list create delete deletecollection; do
+            if [[ "$($K auth can-i $verb pod -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
+                MISSING_POD="$MISSING_POD $verb"
+            fi
+        done
+        if [[ -z "$MISSING_POD" ]]; then
+            v PASS 6.2 "Pod RBAC — controller SA can get/list/create/delete/deletecollection Pods"
+        else
+            v FAIL 6.2 "Pod RBAC — controller SA missing:${MISSING_POD}"
+        fi
 
-    MISSING_SVC=""
-    for verb in get create patch delete; do
-        if [[ "$($K auth can-i $verb service -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
-            MISSING_SVC="$MISSING_SVC $verb"
+        MISSING_SVC=""
+        for verb in get create patch delete; do
+            if [[ "$($K auth can-i $verb service -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
+                MISSING_SVC="$MISSING_SVC $verb"
+            fi
+        done
+        if [[ -z "$MISSING_SVC" ]]; then
+            v PASS 6.3 "Service RBAC — controller SA can get/create/patch/delete Services"
+        else
+            v FAIL 6.3 "Service RBAC — controller SA missing:${MISSING_SVC}"
         fi
-    done
-    if [[ -z "$MISSING_SVC" ]]; then
-        v PASS 6.3 "Service RBAC — controller SA can get/create/patch/delete Services"
-    else
-        v FAIL 6.3 "Service RBAC — controller SA missing:${MISSING_SVC}"
-    fi
 
-    MISSING_CM=""
-    for verb in get create delete; do
-        if [[ "$($K auth can-i $verb configmap -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
-            MISSING_CM="$MISSING_CM $verb"
+        MISSING_CM=""
+        for verb in get create delete; do
+            if [[ "$($K auth can-i $verb configmap -n "$NAMESPACE" --as="$SA_REF" 2>/dev/null)" != "yes" ]]; then
+                MISSING_CM="$MISSING_CM $verb"
+            fi
+        done
+        if [[ -z "$MISSING_CM" ]]; then
+            v PASS 6.4 "ConfigMap RBAC — controller SA can get/create/delete ConfigMaps"
+        else
+            v FAIL 6.4 "ConfigMap RBAC — controller SA missing:${MISSING_CM}"
         fi
-    done
-    if [[ -z "$MISSING_CM" ]]; then
-        v PASS 6.4 "ConfigMap RBAC — controller SA can get/create/delete ConfigMaps"
-    else
-        v FAIL 6.4 "ConfigMap RBAC — controller SA missing:${MISSING_CM}"
     fi
 fi
 
