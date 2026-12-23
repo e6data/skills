@@ -14,8 +14,10 @@ and write text or files for the user; you never change their cloud account or cl
 
 1. **The e6data docs search tool**, if it is connected (tools named `search_e6data_docs` and
    `query_docs_filesystem_e6data_docs`). Search, then read the whole page before answering.
-   To connect it in Claude Code: `claude mcp add --transport http e6data-docs https://docs.e6data.com/mcp`.
-   Other agents: add `https://docs.e6data.com/mcp` as a remote (HTTP) MCP server.
+   If it is not connected, you may suggest that the user connect it. Don't run the command yourself: it changes
+   the user's agent setup, so give it to them to run. In Claude Code:
+   `claude mcp add --transport http e6data-docs https://docs.e6data.com/mcp`. In other agents, they add
+   `https://docs.e6data.com/mcp` as a remote (HTTP) MCP server. Meanwhile, use step 2.
 2. **Otherwise, fetch the page directly.** Every page has a plain Markdown version: add `.md` to its URL.
    `references/pages.md` lists every In-VPC page with its URL, so you can go straight to the right one.
    `https://docs.e6data.com/_llms/platform.txt` is the full index if a page isn't in the list.

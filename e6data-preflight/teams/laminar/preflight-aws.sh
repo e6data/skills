@@ -817,7 +817,7 @@ elif [[ "$CATALOG_TYPE" == "rest" ]]; then
 
             PROBE_POD="preflight-catalog-probe-$(date +%s)"
             PROBE_RESULT=$($K run "$PROBE_POD" -n "$NAMESPACE" --rm -i --restart=Never \
-                --image=curlimages/curl:latest --command -- \
+                --image=docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69 --command -- \
                 curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$PROBE_CONFIG_URL" 2>/dev/null || echo "000")
             PROBE_HTTP=$(echo "$PROBE_RESULT" | grep -oE '^[0-9]{3}' | head -1)
             [[ -z "$PROBE_HTTP" ]] && PROBE_HTTP="000"

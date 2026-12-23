@@ -41,7 +41,7 @@ set -euo pipefail
 PROBE=${PROBE:-false}
 FORMAT=${FORMAT:-json}
 PROBE_TIMEOUT=${PROBE_TIMEOUT:-420}
-METRIQ_DEFAULT_CURL_IMAGE=curlimages/curl:8.9.1
+METRIQ_DEFAULT_CURL_IMAGE=docker.io/curlimages/curl:8.9.1@sha256:8addc281f0ea517409209f76832b6ddc2cabc3264feb1ebbec2a2521ffad24e4
 # The secret name the CloudPrem installer's IAM policy is scoped to.
 INSTALLER_SECRET_NAME=copilot-metriq-secret
 export AWS_PAGER=''
