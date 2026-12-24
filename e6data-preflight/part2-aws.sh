@@ -337,7 +337,7 @@ builtin 2.2
 KR=$(kc -n kube-system get deploy karpenter -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null)
 [ -z "$KR" ] && KR=$(kc get deploy -A -o json 2>/dev/null | jq -r '[.items[]|select(any(.spec.template.spec.containers[]; .image|test("karpenter|dolphin")))][0]|select(.)|"\(.status.readyReplicas // 0)/\(.spec.replicas)"')
 if [ -n "$KR" ]; then [ "${KR%/*}" = "${KR#*/}" ] && PASS 2.2 "Karpenter $KR ready" || FAIL 2.2 "Karpenter only $KR ready: no new nodes"
-else FAIL 2.2 "no Karpenter deployment found (kube-system/karpenter or a karpenter / dolphin image): engine nodes can't be launched"; fi
+else FAIL 2.2 "no Karpenter deployment found (kube-system/karpenter, or any Karpenter image): engine nodes can't be launched"; fi
 for p in $NP $(kc get nodepools -o name 2>/dev/null | sed 's|.*/||' | grep "^$WS-platform" ); do
   st=$(kc get nodepool "$p" -o json 2>/dev/null | jq -r '[.status.conditions[]?|select(.type=="Ready")][0]|"\(.status)|\(.message)"')
   case $st in True*) PASS 2.2 "NodePool $p Ready";; "") FAIL 2.2 "NodePool $p not found";; *) FAIL 2.2 "NodePool $p not Ready: ${st#*|}";; esac

@@ -1,0 +1,63 @@
+# The engine AKSNodeClass + NodePool from the Azure install steps (docs.e6data.com, "Engine node pool", Karpenter tab),
+# with dummy values, for a server dry run only against the Karpenter in the cluster. Those steps install Microsoft's Karpenter, whose AKSNodeClass has no
+# instanceStorePolicy. Keep this in step with the docs page.
+apiVersion: karpenter.azure.com/v1alpha2
+kind: AKSNodeClass
+metadata:
+  name: e6spike-nodeclass
+  labels:
+    app: e6data
+    e6data-workspace-name: e6spike
+spec:
+  imageFamily: Ubuntu2204
+  osDiskSizeGB: 100
+  tags:
+    Name: e6spike
+    app: e6data
+    namespace: e6spike
+    type: internal-compute
+    ManagedBy: karpenter
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: e6spike-nodepool
+  labels:
+    workspace-name: e6spike
+    type: e6spike
+spec:
+  disruption:
+    budgets:
+      - nodes: 100%
+        reasons: [Empty]
+      - nodes: "0"
+        reasons: [Drifted]
+    consolidateAfter: 30s
+    consolidationPolicy: WhenEmpty
+  limits:
+    cpu: "5000"
+  template:
+    metadata:
+      labels:
+        workspace-name: e6spike
+        type: e6spike
+    spec:
+      expireAfter: 720h
+      nodeClassRef:
+        group: karpenter.azure.com
+        kind: AKSNodeClass
+        name: e6spike-nodeclass
+      requirements:
+        - key: karpenter.azure.com/sku-family
+          operator: In
+          values: [D, E, F, L]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: [on-demand]
+        - key: kubernetes.io/arch
+          operator: In
+          values: [arm64]
+      taints:
+        - effect: NoSchedule
+          key: workspace-name
+          value: e6spike
