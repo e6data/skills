@@ -113,23 +113,30 @@ if [ "$AUTO" = true ]; then
   AMARCH=$($K get nodepools.karpenter.sh -o json 2>/dev/null | jq -r '[.items[].spec.template.spec.requirements[]? | select(.key=="kubernetes.io/arch") | .values[]] | unique | join(",")')
   echo "$AMARCH" | grep -q arm64 || v WARN 1.2 "Auto Mode NodePools allow arch [${AMARCH:-any}] only: our arm64 pods need an arm64 NodePool"
 elif [ -n "$PROV" ]; then echo "$PROV"; v PASS 1.2 "node autoscaler found: $(echo "$PROV" | awk '{print $1, $2}' | paste -sd ';' -)"
-else v INFO 1.2 "no Karpenter / Cluster Autoscaler / Auto Mode: our Karpenter (Dolphin v1.8.1) will be installed; checking what it needs below"; fi
+else v INFO 1.2 "nothing here creates engine nodes yet (no Karpenter, Cluster Autoscaler or Auto Mode): the install adds Karpenter 1.8.1; checking what it needs below"; fi
 # their own Karpenter: version, what our install would do to it, can it launch nodes, will our NodePool fit
 OUR_KP=1.8.1   # serverless KARPENTER_VERSION (e6data's install); our build = Dolphin
+# the Karpenter our install steps (docs) install: the public chart, version $OUR_KP, as kube-system/karpenter
+DOC_KP_IMG=public.ecr.aws/karpenter/controller
 KPD=$(echo "$PROV" | awk '{print $1}' | grep -E '/karpenter[a-z0-9-]*$' | head -1)
 if [ -n "$KPD" ]; then
   KPIMG=$($K -n "${KPD%%/*}" get deploy "${KPD#*/}" -o jsonpath='{.spec.template.spec.containers[0].image}')
   KPVER=$(echo "$KPIMG" | sed -E 's/@.*//; s/.*://'); KPREL=$($K -n "${KPD%%/*}" get deploy "${KPD#*/}" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')
-  if echo "$KPIMG" | grep -q dolphin; then v INFO 1.2 "Karpenter in $KPD is our Dolphin build ($KPVER): earlier e6data install"
+  if echo "$KPIMG" | grep -q dolphin; then v INFO 1.2 "Karpenter in $KPD ($KPVER) comes from an earlier e6data install"
   else
-    [ "${KPVER#v}" = "$OUR_KP" ] && v INFO 1.2 "their Karpenter $KPVER ($KPD, release ${KPREL:-none}) = our version" || v WARN 1.2 "their Karpenter $KPVER ($KPD, release ${KPREL:-none}); ours is v$OUR_KP"
-    v FAIL 1.2 "our base install would overwrite their Karpenter CRDs with v$OUR_KP (kubectl --server-side --force-conflicts, no error) and then fail on Helm ownership of the Karpenter ClusterRoles, leaving their Karpenter on our CRDs. Skip our Karpenter step and reuse theirs (external node provisioning), or agree to replace theirs"
-    KR=$(iam_role "${KPD%%/*}" "${KPD#*/}") && v PASS 1.2 "their Karpenter has an IAM role ($KR)" || v FAIL 1.2 "their Karpenter has no IAM role: it can't launch nodes (for us or them)"
+    if [ "$KPD" = kube-system/karpenter ] && [ "${KPIMG%%[:@]*}" = "$DOC_KP_IMG" ] && [ "${KPVER#v}" = "$OUR_KP" ]; then
+      KPDOC=1; KPN=Karpenter   # same source, version and place as our install steps: not a conflict
+      v PASS 1.2 "Karpenter $KPVER ($KPD) is the one our install steps install. If it was here before e6data, skip the Karpenter step and reuse it"
+    else
+      KPN="their Karpenter"
+      [ "${KPVER#v}" = "$OUR_KP" ] && v INFO 1.2 "their Karpenter $KPVER ($KPD, release ${KPREL:-none}) = our version" || v WARN 1.2 "their Karpenter $KPVER ($KPD, release ${KPREL:-none}); ours is v$OUR_KP"
+      v FAIL 1.2 "our base install would overwrite their Karpenter CRDs with v$OUR_KP (kubectl --server-side --force-conflicts, no error) and then fail on Helm ownership of the Karpenter ClusterRoles, leaving their Karpenter on our CRDs. Skip our Karpenter step and reuse theirs (external node provisioning), or agree to replace theirs"
+    fi
+    KR=$(iam_role "${KPD%%/*}" "${KPD#*/}") && v PASS 1.2 "$KPN has an IAM role ($KR)" || v FAIL 1.2 "$KPN has no IAM role: it can't launch nodes (for us or them)"
     NPS=$($K get nodepools.karpenter.sh -o json 2>/dev/null | jq -r --arg fam "$FAM" '($fam|split(" ")) as $need | .items[] | ([.spec.template.spec.requirements[]? | select(.key=="karpenter.k8s.aws/instance-family" and .operator=="In") | .values[]]) as $f | "\(.metadata.name) arch=\([.spec.template.spec.requirements[]? | select(.key=="kubernetes.io/arch") | .values[]] | join(",") | if .=="" then "any" else . end) families=\(if ($f|length)==0 then "any" else ($f|join(",")) + (($need - $f) as $m | if ($m|length)>0 then " (missing ours: \($m|join(",")))" else "" end) end)"' | paste -sd';' -)
     v INFO 1.2 "their NodePools: ${NPS:-none}"
     NPOUT=$($K apply --dry-run=server -f "$DIR/dryrun-karpenter-nodeclass.yaml" -f "$DIR/dryrun-karpenter-nodepool.yaml" 2>&1)
-    grep -qiE 'error|invalid|unknown field' <<<"$NPOUT" && v FAIL 1.2 "their Karpenter CRDs reject our NodePool/EC2NodeClass: $(echo "$NPOUT" | grep -iE 'error|invalid' | head -1 | cut -c1-200)" || v PASS 1.2 "their Karpenter CRDs accept our NodePool/EC2NodeClass (dry run)"
-    v INFO 1.2 "with their Karpenter, Dolphin-only features (HibernationPool: stop/resume nodes) are not available"
+    grep -qiE 'error|invalid|unknown field' <<<"$NPOUT" && v FAIL 1.2 "$KPN CRDs reject our NodePool/EC2NodeClass: $(echo "$NPOUT" | grep -iE 'error|invalid' | head -1 | cut -c1-200)" || v PASS 1.2 "$KPN CRDs accept our NodePool/EC2NodeClass (dry run)"
   fi
 fi
 # Cluster Autoscaler: it can only grow existing node groups, so they must fit our pods
@@ -384,6 +391,7 @@ if [ "$KOK" = 1 ]; then
 # e6data already installed and running here (a re-check / upgrade, not a fresh install): our own CRDs, VPA, Karpenter are expected
 E6RUN=$($K get deploy -A -o json 2>/dev/null | jq '[.items[]|select(any(.spec.template.spec.containers[]; .image|test("e6-operator")))|select((.status.readyReplicas//0)>0)]|length')
 CRDS=$($K get crd -o json | jq -r '.items[] | select(.metadata.name|test("karpenter\\.(sh|k8s\\.aws)$|cert-manager\\.io$")) | "\(.metadata.name) owner=\(.metadata.annotations["meta.helm.sh/release-name"] // "none")/\(.metadata.annotations["meta.helm.sh/release-namespace"] // "-")"')
+[ "${KPDOC:-0}" = 1 ] && CRDS=$(grep -v karpenter <<<"$CRDS")   # they belong to the Karpenter from our install steps
 [ -n "$CRDS" ] && { echo "$CRDS"; v $( [ "${E6RUN:-0}" -gt 0 ] && echo INFO || echo WARN ) 1.5 "CRDs we also install already exist$( [ "${E6RUN:-0}" -gt 0 ] && echo " (from the e6data install running here)"): $(echo "$CRDS" | awk '{d=$1; sub(/^[^.]*\./,"",d); o=$2; sub(/owner=/,"",o); print d" (owner "o")"}' | sort -u | paste -sd, -); agree reuse or they conflict"; } || v PASS 1.5 "no CRD overlap with ours"
 # namespaces stuck deleting (finalizers nobody removes, e.g. after disabling network policy enforcement or a failed install)
 STUCK=$($K get ns -o json | jq -r '.items[] | select(.status.phase=="Terminating") | "\(.metadata.name) (\([.status.conditions[]? | select(.type=="NamespaceFinalizersRemaining" and .status=="True") | .message][0] // "terminating"))"' | paste -sd';' -)

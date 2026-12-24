@@ -15,6 +15,8 @@ v(){ printf '[%s] %s: %s\n' "$1" "$2" "$3"; SUM+=("$1|$2|$3"); }
 
 # What e6data needs on Azure (serverless: e6data's install)
 OUR_KP=1.7.1                      # KARPENTER_VERSION (Dolphin build of karpenter-provider-azure)
+# the Karpenter our install steps (docs) install: Microsoft's chart, version $OUR_KP, as kube-system/karpenter
+DOC_KP_IMG=mcr.microsoft.com/aks/karpenter/controller; DOC_KP_K8S=1.34   # newest Kubernetes it works on: on 1.35 its nodes never join
 OUR_CM=v1.20.0; OUR_CM_REL=cert-manager/cert-manager   # production: v1.20.0 (19 envs), v1.17.2 (10)
 PINNED=${PINNED_SKUS:-Standard_E32pds_v6 Standard_E32ps_v6}   # engine / metadata VM sizes releases pin (arm64 Cobalt)
 FAMS=${FAMS:-D E F L}             # required VM families (karpenter.azure.com/sku-family; serverless NODEPOOL_INSTANCE_FAMILIES)
@@ -116,23 +118,32 @@ if [ "$KOK" = 1 ]; then
 KPD=$($K get deploy -A -o json | jq -r '.items[] | select(any(.spec.template.spec.containers[]; .image|test("karpenter|/dolphin"))) | "\(.metadata.namespace)/\(.metadata.name)"' | head -1)
 if [ -n "$KPD" ]; then
   KPIMG=$($K -n "${KPD%%/*}" get deploy "${KPD#*/}" -o jsonpath='{.spec.template.spec.containers[0].image}'); KPVER=$(echo "$KPIMG" | sed -E 's/@.*//; s/.*://')
-  if echo "$KPIMG" | grep -q dolphin; then v INFO 1.2 "Karpenter in $KPD is our Dolphin build ($KPVER): earlier e6data install"
+  if echo "$KPIMG" | grep -q dolphin; then v INFO 1.2 "Karpenter in $KPD ($KPVER) comes from an earlier e6data install"
   else
-    [ "${KPVER#v}" = "$OUR_KP" ] && v INFO 1.2 "their Karpenter $KPVER ($KPD) = our version" || v WARN 1.2 "their Karpenter $KPVER ($KPD); ours is v$OUR_KP"
-    v FAIL 1.2 "our base install would overwrite their Karpenter CRDs with v$OUR_KP (kubectl --server-side --force-conflicts, no error) and add a second controller: skip our Karpenter step and reuse theirs (external node provisioning), or agree to replace theirs"
-    NPO=$($K apply --dry-run=server -f "$DIR/dryrun-karpenter-azure-nodeclass.yaml" -f "$DIR/dryrun-karpenter-azure-nodepool.yaml" 2>&1)
-    BADF=$(grep -oE 'unknown field "[^"]+"' <<<"$NPO" | sort -u | paste -sd, -)
-    if [ -n "$BADF" ]; then v FAIL 1.2 "their Karpenter's AKSNodeClass rejects our template ($BADF)"
-    elif grep -qiE 'error' <<<"$NPO"; then v FAIL 1.2 "their Karpenter rejects our AKSNodeClass/NodePool: $(grep -iE error <<<"$NPO" | head -1 | cut -c1-200)"
-    else v PASS 1.2 "their Karpenter accepts our AKSNodeClass + NodePool (dry run)"; fi
+    if [ "$KPD" = kube-system/karpenter ] && [ "${KPIMG%%[:@]*}" = "$DOC_KP_IMG" ] && [ "${KPVER#v}" = "$OUR_KP" ]; then
+      KPDOC=1; KPN=Karpenter   # same source, version and place as our install steps: not a conflict
+      if [ "$(printf '%s\n' "$MINOR" "$DOC_KP_K8S" | sort -V | tail -1)" != "$DOC_KP_K8S" ]; then
+        v FAIL 1.2 "Karpenter $KPVER ($KPD) works up to Kubernetes $DOC_KP_K8S and this cluster runs $MINOR: the nodes it creates never join. Use a Kubernetes $DOC_KP_K8S cluster"
+      else v PASS 1.2 "Karpenter $KPVER ($KPD) is the one our install steps install. If it was here before e6data, skip the Karpenter step and reuse it"; fi
+    else
+      KPN="their Karpenter"
+      [ "${KPVER#v}" = "$OUR_KP" ] && v INFO 1.2 "their Karpenter $KPVER ($KPD) = our version" || v WARN 1.2 "their Karpenter $KPVER ($KPD); ours is v$OUR_KP"
+      v FAIL 1.2 "our base install would overwrite their Karpenter CRDs with v$OUR_KP (kubectl --server-side --force-conflicts, no error) and add a second controller: skip our Karpenter step and reuse theirs (external node provisioning), or agree to replace theirs"
+    fi
+    # customers' nodes always use the templates from our install steps (no instanceStorePolicy), whoever installed Karpenter
+    NPO=$($K apply --dry-run=server -f "$DIR/dryrun-karpenter-azure-install-steps.yaml" 2>&1)
+    if grep -qiE 'error|unknown field' <<<"$NPO"; then v FAIL 1.2 "$KPN rejects the AKSNodeClass / NodePool from our install steps: $(grep -iE 'error|unknown field' <<<"$NPO" | head -1 | cut -c1-200)"
+    else v PASS 1.2 "$KPN accepts the AKSNodeClass + NodePool from our install steps (dry run)"; fi
   fi
 fi
 fi  # KOK
 CA_POOLS=$(jq -r '[.agentPoolProfiles[] | select(.enableAutoScaling) | .name] | join(",")' <<<"$CL")
-if [ -n "$CA_POOLS" ] && [ "$NAP" != Auto ] && [ "$KOK" != 1 ]; then
-  v INFO 1.2 "cluster autoscaler on pools: $CA_POOLS; can't tell if Karpenter also runs (Kubernetes API not usable from here), so autoscaler fit checks skipped"
-elif [ -n "$CA_POOLS" ] && [ "$NAP" != Auto ] && [ -z "${KPD:-}" ]; then
-  v INFO 1.2 "cluster autoscaler on pools: $CA_POOLS (it can only grow existing pools)"
+# our engine pods get their own nodes, never the system pool: an autoscaling system pool (our install steps create one) doesn't decide who scales the engine
+CA_USER=$(jq -r '[.agentPoolProfiles[] | select(.enableAutoScaling and .mode!="System") | .name] | join(",")' <<<"$CL")
+if [ -n "$CA_USER" ] && [ "$NAP" != Auto ] && [ "$KOK" != 1 ]; then
+  v INFO 1.2 "cluster autoscaler on pools: $CA_USER; can't tell if Karpenter also runs (Kubernetes API not usable from here), so autoscaler fit checks skipped"
+elif [ -n "$CA_USER" ] && [ "$NAP" != Auto ] && [ -z "${KPD:-}" ]; then
+  v INFO 1.2 "cluster autoscaler on pools: $CA_USER (it can only grow existing pools)"
   for s in $PINNED; do
     # a pool of the size only helps if it can still grow: room = maxCount - count (round 3, A29)
     ROOM=$(jq -r --arg s "$s" '[.agentPoolProfiles[] | select(.enableAutoScaling and .vmSize==$s) | "\(.name)=\(.maxCount - .count)/\(.maxCount)"] | join(" ")' <<<"$CL")
@@ -145,16 +156,18 @@ elif [ -n "$CA_POOLS" ] && [ "$NAP" != Auto ] && [ -z "${KPD:-}" ]; then
   [ -n "$SPOTP" ] && v FAIL 1.2 "autoscaling Spot pools ($SPOTP) carry AKS's kubernetes.azure.com/scalesetpriority=spot taint: our MetadataServices tolerate it, our engine (QueryService) pods don't (e6-operator), so engine pods stay Pending there. Use Regular pools for the engine or add the toleration"
   jq -e 'any(.agentPoolProfiles[]; (.nodeLabels // {})["karpenter.sh/capacity-type"])' <<<"$CL" >/dev/null \
     || v FAIL 1.2 "cluster autoscaler: our releases require node label karpenter.sh/capacity-type; no pool sets it, so pinned pods stay Pending even on the right size (we found no code that drops this pin in external mode)"
-elif [ -z "$CA_POOLS" ] && [ "$NAP" != Auto ] && [ -z "${KPD:-}" ]; then
-  v INFO 1.2 "no cluster autoscaler / NAP / Karpenter: our Karpenter (Dolphin, chart 1.7.1) will be installed; checking what it needs below"
+elif [ -z "$CA_USER" ] && [ "$NAP" != Auto ] && [ -z "${KPD:-}" ]; then
+  if [ "$KOK" != 1 ]; then v INFO 1.2 "can't tell if Karpenter runs here (Kubernetes API not usable from here); checking what Karpenter $OUR_KP from our install steps needs below"
+  else v INFO 1.2 "nothing here creates engine nodes yet (no Karpenter, NAP or autoscaling user pool$([ -n "$CA_POOLS" ] && echo "; the autoscaler on system pool $CA_POOLS is fine")): the install adds Karpenter $OUR_KP; checking what it needs below"; fi
   # our Karpenter gets VNET_SUBNET_ID, VNET_GUID, NODE_RESOURCE_GROUP, a bootstrap-token Secret and the kubelet identity (e6data's install)
   NSID=$(jq -r '[.agentPoolProfiles[] | select(.mode=="System") | .vnetSubnetId // empty][0] // empty' <<<"$CL")
   if [ -n "$NSID" ]; then
+    VNETID=${NSID%/subnets/*}
     v PASS 1.2 "node subnet for our Karpenter: $(basename "$NSID") (custom VNet)"
-    CLID=$(jq -r '.identity.principalId // ([.identity.userAssignedIdentities[]?.principalId][0]) // empty' <<<"$CL")   # system- or user-assigned; VNETID=${NSID%/subnets/*}
+    CLID=$(jq -r '.identity.principalId // ([.identity.userAssignedIdentities[]?.principalId][0]) // empty' <<<"$CL")   # system- or user-assigned
     NC=$(az role assignment list --subscription "$SUB" --assignee "$CLID" --scope "$VNETID" --include-inherited --query "[?roleDefinitionName=='Network Contributor' || roleDefinitionName=='Owner' || roleDefinitionName=='Contributor'].roleDefinitionName" -o tsv 2>/dev/null | head -1)
     if [ -z "$CLID" ]; then v WARN 1.2 "could not read the cluster identity: VNet role not checked"
-    elif [ -n "$NC" ]; then v PASS 1.2 "cluster identity has $NC on the VNet"; else v FAIL 1.2 "cluster identity has no Network Contributor on VNet $(basename "$VNETID"): load balancers / NICs in a custom VNet fail"; fi
+    elif [ -n "$NC" ]; then v PASS 1.2 "cluster identity has $NC on the VNet"; else v WARN 1.2 "cluster identity has no Network Contributor on VNet $(basename "$VNETID") yet: the install steps grant it (Part 2, \"Grant the cluster identity network access\"). Without it, load balancers / NICs in a custom VNet fail"; fi
   else v PASS 1.2 "node subnet for our Karpenter: AKS-managed VNet in $(jq -r .nodeResourceGroup <<<"$CL")"; fi
   if [ "$KOK" = 1 ]; then
     [ "$($K auth can-i create secrets -n kube-system 2>/dev/null)" = yes ] && v PASS 1.2 "can create the bootstrap-token Secret in kube-system (our Karpenter's nodes join with it)" || v FAIL 1.2 "can't create Secrets in kube-system: our Karpenter needs a bootstrap-token Secret there for its nodes to join"
@@ -289,6 +302,7 @@ if [ "$KOK" = 1 ]; then
 # e6data already installed and running here (a re-check / upgrade, not a fresh install): our own CRDs, VPA, Karpenter are expected
 E6RUN=$($K get deploy -A -o json 2>/dev/null | jq '[.items[]|select(any(.spec.template.spec.containers[]; .image|test("e6-operator")))|select((.status.readyReplicas//0)>0)]|length')
 CRDS=$($K get crd -o json | jq -r '.items[] | select(.metadata.name|test("karpenter\\.(sh|azure\\.com)$|cert-manager\\.io$")) | "\(.metadata.name) owner=\(.metadata.annotations["meta.helm.sh/release-name"] // "none")/\(.metadata.annotations["meta.helm.sh/release-namespace"] // "-")"')
+[ "${KPDOC:-0}" = 1 ] && CRDS=$(grep -v karpenter <<<"$CRDS")   # they belong to the Karpenter from our install steps
 [ -n "$CRDS" ] && { echo "$CRDS"; v $( [ "${E6RUN:-0}" -gt 0 ] && echo INFO || echo WARN ) 1.5 "CRDs we also install already exist$( [ "${E6RUN:-0}" -gt 0 ] && echo " (from the e6data install running here)"): $(echo "$CRDS" | awk '{d=$1; sub(/^[^.]*\./,"",d); o=$2; sub(/owner=/,"",o); print d" (owner "o")"}' | sort -u | paste -sd, -); agree reuse or they conflict"; } || v PASS 1.5 "no CRD overlap with ours"
 STUCK=$($K get ns -o json | jq -r '.items[] | select(.status.phase=="Terminating") | "\(.metadata.name) (\([.status.conditions[]? | select(.type=="NamespaceFinalizersRemaining" and .status=="True") | .message][0] // "terminating"))"' | paste -sd';' -)
 [ -n "$STUCK" ] && v WARN 1.5 "namespaces stuck in Terminating: $STUCK. If one of them is a name we use, our install can't recreate it"
@@ -406,7 +420,7 @@ echo "plugin=$PLUG mode=${MODE:-none} dataplane=$(jq -r '.networkDataplane // "-
 #  - NAP: Azure itself requires overlay + Cilium
 #  - their Karpenter / cluster autoscaler: not our requirement; without overlay only subnet IPs matter (measured below)
 DP=$(jq -r '.networkDataplane // "azure"' <<<"$NPJ"); POLICY=$(jq -r '.networkPolicy // "none"' <<<"$NPJ")
-if [ "$NAP" = Auto ]; then WHO=nap; elif [ -n "${KPD:-}" ]; then WHO=theirs; elif [ -n "${CA_POOLS:-}" ]; then WHO=ca; else WHO=ours; fi
+if [ "$NAP" = Auto ]; then WHO=nap; elif [ -n "${KPD:-}" ]; then WHO=theirs; elif [ -n "${CA_USER:-}" ]; then WHO=ca; else WHO=ours; fi
 case "$WHO" in
   ours)
     if [ "$PLUG" != azure ]; then v FAIL 1.6 "network plugin '$PLUG': our Karpenter only supports Azure CNI (NETWORK_PLUGIN=azure)$([ "$PLUG" = kubenet ] && echo ". AKS migrates kubenet in place: az aks update --network-plugin azure --network-plugin-mode overlay (pods restart; kubenet retires in 2028 anyway)")"
@@ -417,8 +431,8 @@ case "$WHO" in
   nap)
     [ "$MODE" = overlay ] && [ "$DP" = cilium ] && v PASS 1.6 "overlay + Cilium (required by NAP)" || v FAIL 1.6 "NAP requires Azure CNI overlay + Cilium dataplane (have: $PLUG ${MODE:-} $DP)" ;;
   theirs|ca)
-    [ "$MODE" = overlay ] && v INFO 1.6 "Azure CNI overlay; nodes come from $([ $WHO = ca ] && echo 'the cluster autoscaler' || echo 'their Karpenter'), so overlay/Cilium is not our requirement" \
-      || v INFO 1.6 "not overlay ($PLUG ${MODE:-}): fine with $([ $WHO = ca ] && echo 'the cluster autoscaler' || echo 'their Karpenter'), but each node reserves subnet IPs (see subnet capacity below)" ;;
+    [ "$MODE" = overlay ] && v INFO 1.6 "Azure CNI overlay; nodes come from $([ $WHO = ca ] && echo 'the cluster autoscaler' || echo Karpenter), so overlay/Cilium is not our requirement" \
+      || v INFO 1.6 "not overlay ($PLUG ${MODE:-}): fine with $([ $WHO = ca ] && echo 'the cluster autoscaler' || echo Karpenter), but each node reserves subnet IPs (see subnet capacity below)" ;;
 esac
 # node subnets: IP capacity. Azure CNI (non-overlay) reserves maxPods IPs per node from the subnet; overlay only 1 per node.
 SUBNETS=$(jq -r '[.agentPoolProfiles[].vnetSubnetId // empty] | unique | .[]' <<<"$CL"); [ -n "${NODE_SUBNETS:-}" ] && SUBNETS=$NODE_SUBNETS
