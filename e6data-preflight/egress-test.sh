@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 1.7 Egress: one short-lived pod in the customer's cluster; DNS + HTTPS to what e6data needs. Deleted after.
 # Usage: egress-test.sh <region|azure-location> [namespace]   (CLOUD=aws default, or CLOUD=azure)
-#   env IMAGE      image with curl + nslookup (default curlimages/curl; use their registry/mirror if Docker Hub is blocked)
+#   env IMAGE      image with curl + nslookup (default curlimages/curl 8.11.1, pinned by digest; use their registry/mirror if Docker Hub is blocked)
 #       POD_LABELS labels required by their policies (e.g. team=data)
 #       E6_ENV     prod (default) | beta | dev: which e6data control plane / monitoring endpoints to test
 #       E6_ENDPOINTS  override the whole host list
@@ -10,7 +10,7 @@
 #       EXPECT_ISSUER_RE  regex of normal public CA issuers (TLS interception shows another issuer)
 set -u
 R=${1:?region}; NS=${2:-default}
-IMAGE=${IMAGE:-docker.io/curlimages/curl:8.11.1}; POD_LABELS=${POD_LABELS:-}; CA_BUNDLE=${CA_BUNDLE:-}; PROXY=${PROXY:-}   # CA_BUNDLE=<their CA pem> to check our pods work once we trust it; PROXY=http://proxy:port to test through their proxy
+IMAGE=${IMAGE:-docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69}; POD_LABELS=${POD_LABELS:-}; CA_BUNDLE=${CA_BUNDLE:-}; PROXY=${PROXY:-}   # CA_BUNDLE=<their CA pem> to check our pods work once we trust it; PROXY=http://proxy:port to test through their proxy
 POD=e6-preflight-egress-$RANDOM
 if ! KE=$(kubectl --request-timeout=10s get --raw /version 2>&1 >/dev/null); then   # exit code only: plugin warnings on stderr are fine
   echo "[FAIL] 1.7: can't start the test pod: Kubernetes API not usable from here ($(echo "$KE" | head -1 | cut -c1-120)). Run from inside the VPC / with cluster access"; exit 1

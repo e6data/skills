@@ -145,7 +145,14 @@ starts one test pod, needs a running workspace) to verify Laminar itself.
 ### Engine test
 
 Needs an e6data cluster and a catalog with at least one table, and a personal access token that the user creates in
-the e6data console. The user saves the token to a file in their own terminal:
+the e6data console.
+
+**Ask before running it.** Its login resumes the cluster if it is suspended (auto-resume), even one someone
+suspended by hand, and the cluster then stays up, and costs money, until it is suspended again. Ask the user whether
+the cluster is running, and if it is or may be suspended, whether it may be resumed. Run the test only after a clear
+yes; if they say no, skip it and say they can resume the cluster in the console and ask again.
+
+The user saves the token to a file in their own terminal:
 
 ```bash
 umask 077 && read -rs T && printf '%s' "$T" > ~/.e6data_pat && unset T    # paste the token, press Enter
@@ -158,9 +165,9 @@ bash <skill-dir>/preflight.sh engine --host <host> --cluster <cluster> --catalog
   --database <database> --username <username> --token-file ~/.e6data_pat
 ```
 
-It writes `report.md` and `report.json` and prints their paths. **It resumes a suspended cluster** (auto-resume),
-and the cluster stays up afterwards: tell the user before running it on a suspended cluster. Remind them to delete
-the token file afterwards (`rm ~/.e6data_pat`). Details: `teams/engine/README.md`.
+It writes `report.md` and `report.json` and prints their paths. Remind the user to delete the token file afterwards
+(`rm ~/.e6data_pat`), and, if the test resumed the cluster, that it stays up until they suspend it. Details:
+`teams/engine/README.md`.
 
 ## Step 4: report the results
 
