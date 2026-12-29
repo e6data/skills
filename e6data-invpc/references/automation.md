@@ -46,7 +46,8 @@ verify.
 Every generated install must also:
 
 1. **Leave the user's defaults alone.** Write kubeconfig to its own file (`--kubeconfig` / `KUBECONFIG`), never to
-   `~/.kube/config`. Pass `--region` / `--subscription` explicitly; never run `az account set`.
+   `~/.kube/config`. Pass `--region` / `--subscription` explicitly; never run `az account set`. In `az`, put
+   `--subscription` after the command (`az account show --subscription X`): `az --subscription X account show` fails.
 2. **Include its own teardown,** in reverse order, following "Delete workspace". On AWS include the event rules,
    the queue, the OIDC provider, and deleting every object version in the versioned metadata bucket. On Azure:
    the AKS cluster, then role assignments, then the resource group.
@@ -55,8 +56,8 @@ Every generated install must also:
    mirror).
 5. **Use the AccessToken correctly.** It is the password for psql and other PostgreSQL clients (user = your email,
    database = `<cluster>/<catalog>`). It is not an HTTP Bearer token for the console's `/api/v1/...` API.
-6. **Fail, don't warn,** when a readiness check fails (for example Laminar not Ready, which leaves Query History
-   empty). Exit non-zero with the reason.
+6. **Fail, don't warn,** when a readiness check still fails after its wait (for example Laminar not Ready after
+   5 minutes, which leaves Query History empty). Exit non-zero with the reason.
 7. **Keep secrets off disk and out of Git.** Delete rendered files that hold secrets, or write them with mode 600 to
    a temporary folder removed on exit. In GitOps, create secrets outside Git or encrypt them (SOPS, sealed secrets).
 8. **Offer to restrict the Kubernetes API endpoint** (private, or limited to the user's CIDRs) rather than leaving it
@@ -66,6 +67,11 @@ Every generated install must also:
    Don't put values that change every run (for example `timestamp()`) in managed resources.
 10. **Wait before checking.** Wait for the load balancer address before testing the endpoint, and check pods by
    their Ready condition with a selector that is verified to match (a selector that matches nothing must fail).
+   Give every readiness check a timeout (`kubectl wait` / `kubectl rollout status --timeout`), never a single read:
+   a pod can wait minutes for Karpenter to start its node.
+11. **Never stop silently.** In bash, add an `ERR` trap (with `set -E`) that prints the step, line and exit code.
+   With `pipefail`, don't cut an endless stream with `head` (`tr ... </dev/urandom | head -c 6`): it exits 141 with
+   no message. Use `openssl rand -hex 3` for 6 characters.
 
 GitOps: query clusters, metadata services and releases are created by the e6data console at run time; keep them
 out of Git. Argo CD sync waves only gate when Application health checks are configured.
