@@ -36,6 +36,9 @@ verify.
   placeholder starts with `https://`).
 - Kubernetes steps: use the Helm and kubectl commands from the install pages. If the tool can drive Helm (Terraform
   helm provider, Pulumi Kubernetes, Argo CD, Flux), wire them in; otherwise output them as a second stage.
+- Check the installer's permissions first, before anything is created: tell the user to run the permission check from
+  the "Preflight checks" page (`preflight.sh permissions`, in the `e6data-preflight` skill or image; it needs no
+  cluster), with the cluster and workspace names the code uses. In a script, make it the first step, and stop on a FAIL.
 - Add a read-only preflight (quotas, free subnet IPs, permissions, outbound access) from the "Preflight checks"
   page, and a verify stage from "Verify the deployment".
 - Make it safe to re-run, stop on the first error, and comment why each part exists, citing the docs page title

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # e6data preflight: one command for every check.
 #
+#   ./preflight.sh permissions  --cloud aws --region <r>          (no cluster needed)
 #   ./preflight.sh pre-install  --cloud aws --cluster <c> --region <r>
 #   ./preflight.sh post-install --cloud aws --cluster <c> --region <r> --namespace <ns>
 #   ./preflight.sh help         every command and flag
@@ -22,6 +23,7 @@ e6data preflight
 Usage: ./preflight.sh <command> [flags]
 
 Commands
+  permissions     First, before anything exists: can your login install e6data? No cluster needed
   pre-install     Before installing e6data: can this cluster and account run it?
                   (platform and backend checks)
   post-install    After installing: is the workspace healthy? (platform and backend checks)
@@ -33,10 +35,13 @@ Commands
   help            This help
 
 Flags
-  --cloud aws|azure        pre-install, post-install, laminar, tools
-  --cluster NAME           EKS or AKS cluster name (pre-install, post-install)
-  --region REGION          AWS region (pre-install, post-install, laminar on AWS)
-  --resource-group NAME    Azure resource group of the AKS cluster (pre-install, post-install)
+  --cloud aws|azure        permissions, pre-install, post-install, laminar, tools
+  --cluster NAME           EKS or AKS cluster name (pre-install, post-install; permissions: the cluster you
+                           have, or the name you will give the new one)
+  --workspace NAME         the workspace name you will use (optional; permissions and pre-install on AWS)
+  --region REGION          AWS region (permissions, pre-install, post-install, laminar on AWS)
+  --resource-group NAME    Azure resource group of the AKS cluster (pre-install, post-install; optional for
+                           permissions)
   --namespace NAME         e6data workspace namespace (post-install, metriq, laminar, laminar-health)
   --only platform|backend  pre-install / post-install: run only one of the two
   --context NAME           laminar-health: kubectl context, if not the current one
@@ -44,6 +49,7 @@ Flags
                            [--table --timeout] (run "engine --help")
 
 Examples (AWS)
+  ./preflight.sh permissions  --cloud aws --region us-east-1 --cluster my-eks --workspace my-workspace
   ./preflight.sh pre-install  --cloud aws --cluster my-eks --region us-east-1
   ./preflight.sh post-install --cloud aws --cluster my-eks --region us-east-1 --namespace my-workspace
   ./preflight.sh metriq       --namespace my-workspace
@@ -53,6 +59,7 @@ Examples (AWS)
                         --username jane@example.com --token-file ~/.e6data_pat
 
 Examples (Azure)
+  ./preflight.sh permissions  --cloud azure
   ./preflight.sh pre-install  --cloud azure --resource-group my-rg --cluster my-aks
   ./preflight.sh post-install --cloud azure --resource-group my-rg --cluster my-aks --namespace my-workspace
   ./preflight.sh laminar      --cloud azure --namespace my-workspace
@@ -61,8 +68,8 @@ Results print as PASS / WARN / FAIL / INFO lines with a summary. RESULTS_FILE=re
 also writes them to a file. Optional modes that start one short-lived test pod: EGRESS=1
 (post-install), PROBE=true (metriq), RUN_MODE=remote (laminar).
 
-You need to be signed in to the cloud account (aws / az) and kubectl must point at the
-cluster: aws eks update-kubeconfig --name <cluster> --region <region>, or
+You need to be signed in to the cloud account (aws / az). Every check except permissions also
+needs kubectl to point at the cluster: aws eks update-kubeconfig --name <cluster> --region <region>, or
 az aks get-credentials -g <resource-group> -n <cluster>.
 EOF2
 }
@@ -143,19 +150,20 @@ cloud_tools() { # aws|azure -> the cloud CLI(s)
 
 # --- flags ----------------------------------------------------------------------
 
-CLOUD="" CLUSTER="" REGION="" RG="" NS="" ONLY="" CONTEXT=""
+CLOUD="" CLUSTER="" REGION="" RG="" NS="" ONLY="" CONTEXT="" WS=""
 parse_flags() { # sets the variables above; anything else is an error
   local f v
   while [ $# -gt 0 ]; do
     f=$1; v=""
     case "$f" in --*=*) v=${f#*=}; f=${f%%=*} ;; esac
     case "$f" in
-      --cloud|--cluster|--region|--resource-group|--namespace|--only|--context|-n)
+      --cloud|--cluster|--region|--resource-group|--namespace|--workspace|--only|--context|-n)
         if [ -z "$v" ]; then [ $# -ge 2 ] || die "$f needs a value"; v=$2; shift; fi ;;
     esac
     case "$f" in
       --cloud) CLOUD=$v ;; --cluster) CLUSTER=$v ;; --region) REGION=$v ;;
       --resource-group) RG=$v ;; --namespace|-n) NS=$v ;; --only) ONLY=$v ;; --context) CONTEXT=$v ;;
+      --workspace) WS=$v ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown flag: $f" ;;
     esac
@@ -181,7 +189,7 @@ run_both() {
   if [ "$ONLY" != backend ]; then
     echo "==== Platform checks ($stage) ===="
     if [ "$CLOUD" = aws ]; then
-      if [ "$stage" = pre-install ]; then need "${BASE[@]}" "${AWS_P1[@]}"; bash "$D/part1-aws.sh" "$CLUSTER" "$REGION" || rc1=$?
+      if [ "$stage" = pre-install ]; then need "${BASE[@]}" "${AWS_P1[@]}"; E6_WORKSPACE=$WS bash "$D/part1-aws.sh" "$CLUSTER" "$REGION" || rc1=$?
       else need "${BASE[@]}" aws "${P2[@]}"; bash "$D/part2-aws.sh" "$CLUSTER" "$REGION" "$NS" || rc1=$?; fi
     else
       if [ "$stage" = pre-install ]; then need "${BASE[@]}" "${AZ_P1[@]}"; bash "$D/part1-azure.sh" "$RG" "$CLUSTER" || rc1=$?
@@ -217,6 +225,13 @@ cmd=${1:-help}
 CMD=$cmd
 
 case "$cmd" in
+  permissions)
+    parse_flags "$@"; needv CLOUD "--cloud aws|azure"
+    case "$CLOUD" in
+      aws) needv REGION --region; need aws jq; exec bash "$D/permissions-aws.sh" "$REGION" "$CLUSTER" "$WS" ;;
+      azure) need az jq; exec bash "$D/permissions-azure.sh" "$RG" "$CLUSTER" ;;
+      *) die "--cloud must be aws or azure, not '$CLOUD'" ;;
+    esac ;;
   pre-install)
     parse_flags "$@"; need_cloud region-if-aws
     run_both pre-install ;;

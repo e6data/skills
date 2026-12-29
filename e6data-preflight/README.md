@@ -7,6 +7,7 @@ command, `preflight.sh`. The `e6-preflight` image is this same folder with every
 
 | Command | When | Who needs it |
 |---|---|---|
+| `permissions` | First, before anything exists: can your login install e6data? | **Everyone** |
 | `pre-install` | Before installing e6data (platform and backend checks) | **Everyone** |
 | `post-install` | After installing (platform and backend checks) | **Everyone** |
 | `metriq` | Before enabling Metriq | Only if you use Metriq |
@@ -14,7 +15,7 @@ command, `preflight.sh`. The `e6-preflight` image is this same folder with every
 | `laminar-health` | After enabling Laminar | Only if you use Laminar |
 | `engine` | After a cluster and catalog exist | Query smoke test (needs a personal token) |
 
-Inputs are named flags (`--cloud`, `--cluster`, `--region`, `--resource-group`, `--namespace`);
+Inputs are named flags (`--cloud`, `--cluster`, `--region`, `--resource-group`, `--workspace`, `--namespace`);
 `./preflight.sh help` lists them all. The older names (`part1-aws`, `part2-azure`, `laminar-before`,
 `check-tools`, `backend before|after`) still work.
 
@@ -37,9 +38,26 @@ All three run the same checks and give the same results. With the skill, ask you
 example "Run the e6data preflight on my EKS cluster `prod-eks` in `us-east-1`", and it follows
 the steps below for you.
 
-### Step 2: Log in and point kubectl at the cluster
+### Step 2: Check your permissions (no cluster needed)
 
-Use the same access you will use to install e6data.
+Sign in to your cloud with the same access you will use to install e6data, then run:
+
+```bash
+./preflight.sh permissions --cloud aws --region <region> --cluster <cluster> --workspace <workspace>
+```
+
+```bash
+./preflight.sh permissions --cloud azure --resource-group <resource-group> --cluster <cluster>
+```
+
+It takes under a minute, creates nothing and names every permission you miss. Use the names you will give the new
+cluster and workspace: a policy can allow only certain names. Without a name it tests an example one; on Azure,
+leave out `--resource-group` and `--cluster` if they don't exist yet. For an existing cluster it checks only what
+the workspace needs, and warns about the rest. `pre-install` runs the same check again.
+
+If you have no cluster yet, create it next, then go on with Step 3.
+
+### Step 3: Point kubectl at the cluster
 
 ```bash
 aws eks update-kubeconfig --name <cluster> --region <region>
@@ -49,7 +67,7 @@ aws eks update-kubeconfig --name <cluster> --region <region>
 az aks get-credentials -g <resource-group> -n <cluster>
 ```
 
-### Step 3: Check the tools (scripts only; the image has every tool)
+### Step 4: Check the tools (scripts only; the image has every tool)
 
 ```bash
 ./preflight.sh tools --cloud aws
@@ -59,7 +77,7 @@ It lists any missing tool and how to install it (for example `brew install coreu
 which has no `timeout`). Every check runs this test first too, so a missing tool is never
 reported as a failed check.
 
-### Step 4: Before installing e6data (everyone)
+### Step 5: Before installing e6data (everyone)
 
 ```bash
 ./preflight.sh pre-install --cloud aws --cluster <cluster> --region <region>
@@ -72,7 +90,7 @@ reported as a failed check.
 It runs the platform checks, then the backend checks, and ends with one line saying which had a FAIL.
 `--only platform` or `--only backend` runs one of them.
 
-### Step 5: After installing e6data (everyone)
+### Step 6: After installing e6data (everyone)
 
 ```bash
 ./preflight.sh post-install --cloud aws --cluster <cluster> --region <region> --namespace <namespace>
@@ -86,7 +104,7 @@ Add `EGRESS=1` in front to also test outbound access from a short-lived pod in t
 accepts only CloudPrem workspaces; put `E6_PREFLIGHT_ALLOW_SERVERLESS=1` in front to run it on a serverless
 workspace (for testing).
 
-### Step 6: Only for the products you use
+### Step 7: Only for the products you use
 
 ```bash
 ./preflight.sh metriq --namespace <namespace>
@@ -199,6 +217,7 @@ running it can install e6data.
 | File | What |
 |---|---|
 | `preflight.sh` | The one command: tool check, then the chosen check |
+| `permissions-aws.sh`, `permissions-azure.sh` | Can your login install e6data? Also run by part 1 (1.8) |
 | `part1-aws.sh`, `part1-azure.sh` | Platform, before deploy |
 | `part2-aws.sh`, `part2-azure.sh` | Platform, after deploy |
 | `workspace-gate.sh` | Used by part 2: marks results caused by a suspended workspace, waits for a starting one |

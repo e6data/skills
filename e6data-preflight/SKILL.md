@@ -1,7 +1,7 @@
 ---
 name: e6data-preflight
 compatibility: Needs bash, kubectl and jq on the user's machine, plus the AWS CLI (for EKS) or the Azure CLI and kubelogin (for AKS), all logged in by the user. The product checks also need python3 3.10+, curl and openssl. Or Docker, to use the public e6-preflight image that has every tool.
-description: Run e6data's preflight checks on a customer's own EKS (AWS) or AKS (Azure) cluster and explain the results. Before deploy, it checks that the cluster and cloud account can run e6data (Kubernetes version, add-ons, node families, quota, permissions, network). After deploy, it checks that the e6data workspace is healthy, and runs the product checks (Metriq, Laminar, backend, engine query test) for the products the user turns on. Use when someone wants to check whether their cluster is ready for e6data, run e6data preflight, validate an e6data install or workspace, check before enabling Metriq or Laminar, or smoke-test an e6data cluster.
+description: Run e6data's preflight checks on a customer's own EKS (AWS) or AKS (Azure) cluster and explain the results. Before a cluster exists, it checks that the user's own login has the permissions to install e6data. Before deploy, it checks that the cluster and cloud account can run e6data (Kubernetes version, add-ons, node families, quota, permissions, network). After deploy, it checks that the e6data workspace is healthy, and runs the product checks (Metriq, Laminar, backend, engine query test) for the products the user turns on. Use when someone wants to check whether their cluster is ready for e6data, run e6data preflight, validate an e6data install or workspace, check before enabling Metriq or Laminar, or smoke-test an e6data cluster.
 ---
 
 # e6data preflight
@@ -15,6 +15,7 @@ files in the workspace storage. Nothing else in the user's cluster or account is
 
 | Command | When | What it answers |
 |---|---|---|
+| `permissions` | First, even with no cluster yet | Does the user's login have the permissions to install e6data? |
 | `pre-install` | Before installing e6data | Can this cluster and account run e6data? (platform and backend checks) |
 | `post-install` | After installing, workspace active | Is the workspace healthy? (platform and backend checks) |
 | `metriq` | Before turning on Metriq | Does Metriq have what it needs? |
@@ -22,7 +23,7 @@ files in the workspace storage. Nothing else in the user's cluster or account is
 | `laminar-health` | After turning on Laminar | Is the Laminar controller healthy? |
 | `engine` | Once a cluster and a catalog with a table exist | Can a user log in and run queries? |
 
-`pre-install` and `post-install` are needed by everyone. Run the product checks only for the products the user uses
+`permissions`, `pre-install` and `post-install` are needed by everyone. Run the product checks only for the products the user uses
 or plans to turn on. `./preflight.sh help` lists every command and flag.
 
 ## Step 0: use the newest checks
@@ -48,8 +49,9 @@ changed.
 Ask for anything missing; never guess a cluster, namespace or account.
 
 1. **Cloud:** AWS (EKS) or Azure (AKS).
-2. **Stage:** before e6data is installed, or after.
-3. **Cluster:** AWS: cluster name and region. Azure: resource group and cluster name.
+2. **Stage:** no cluster yet, before e6data is installed, or after.
+3. **Cluster:** AWS: cluster name and region. Azure: resource group and cluster name. With no cluster yet: the names
+   they plan to use for the cluster and the workspace, if they know them (and the AWS region).
 4. **After deploy:** the workspace namespace. Look it up, with its state, rather than asking:
 
    ```bash
@@ -85,6 +87,8 @@ az aks get-credentials -g <resource-group> -n <cluster>       # Azure: point kub
 kubectl config current-context                                # must be the cluster being checked
 ```
 
+With no cluster yet, skip the kubeconfig commands: `permissions` doesn't need them.
+
 Then check the tools:
 
 ```bash
@@ -105,14 +109,26 @@ Run each check in the background, wait for it to exit, then read its output. A c
 in parallel; parallel runs on the same cluster slow each other down. Put `RESULTS_FILE=<name>.txt` in front of a
 command to also save its result lines.
 
-**1. Before installing e6data:**
+**1. First, the user's permissions** (no cluster needed, under a minute). Run it before anything is created, signed in
+as the identity that will do the install, also when the install will be a script or infrastructure as code:
+
+```bash
+bash <skill-dir>/preflight.sh permissions --cloud aws --region <region> --cluster <cluster> --workspace <workspace>
+bash <skill-dir>/preflight.sh permissions --cloud azure --resource-group <resource-group> --cluster <cluster>
+```
+
+`--cluster`, `--workspace` and `--resource-group` are optional: leave out what the user doesn't know yet. Give every
+missing permission from the FAIL lines as a list the user can send to their cloud admin. "Not checked" is not a
+pass: say so. With no cluster yet, stop here and run `pre-install` once the cluster is reachable.
+
+**2. Before installing e6data:**
 
 ```bash
 bash <skill-dir>/preflight.sh pre-install --cloud aws --cluster <cluster> --region <region>
 bash <skill-dir>/preflight.sh pre-install --cloud azure --resource-group <resource-group> --cluster <cluster>
 ```
 
-**2. After installing e6data:**
+**3. After installing e6data:**
 
 ```bash
 bash <skill-dir>/preflight.sh post-install --cloud aws --cluster <cluster> --region <region> --namespace <namespace>
@@ -122,7 +138,7 @@ bash <skill-dir>/preflight.sh post-install --cloud azure --resource-group <rg> -
 Each runs the platform checks, then the backend checks, and ends with one line saying which had a FAIL.
 `--only platform` or `--only backend` runs one of the two.
 
-**3. Product checks, only for the products they use:**
+**4. Product checks, only for the products they use:**
 
 ```bash
 bash <skill-dir>/preflight.sh metriq --namespace <namespace>                                  # before enabling Metriq

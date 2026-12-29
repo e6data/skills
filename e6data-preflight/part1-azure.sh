@@ -588,17 +588,11 @@ for p in Microsoft.ContainerService Microsoft.Compute Microsoft.Network Microsof
   [ "$st" = Registered ] || v FAIL 1.8 "resource provider $p is ${st:-unknown}: register it"
 done
 v INFO 1.8 "resource providers checked (ContainerService, Compute, Network, Storage, KeyVault, ManagedIdentity)"
-# deployer roles: we create managed identities, role assignments (Workload Identity), storage, Key Vault, DNS records
-ME=$(az ad signed-in-user show --query id -o tsv 2>/dev/null || az account show --query user.name -o tsv)
+# the deployer's Azure permissions: the same check as "preflight.sh permissions", for this cluster
+PF=$(mktemp); E6_PART1=1 RESULTS_FILE=$PF SUB=$SUB bash "$DIR/permissions-azure.sh" "$G" "$C"
+[ -s "$PF" ] || v WARN 1.8 "the install permission check gave no result (permissions-azure.sh)"
+while IFS= read -r l; do [ -n "$l" ] && SUM+=("$l"); done <"$PF"; rm -f "$PF"
 SCOPE_RG=$(az group show --subscription "$SUB" -n "$G" --query id -o tsv)
-ROLES=$(az role assignment list --subscription "$SUB" --assignee "$ME" --all --include-inherited --include-groups --query "[?scope=='/subscriptions/$SUB' || scope=='$SCOPE_RG' || starts_with(scope, '/providers/Microsoft.Management/managementGroups/')].roleDefinitionName" -o tsv 2>/dev/null | sort -u | paste -sd, -)
-has(){ tr ',' '\n' <<<"$ROLES" | grep -qxE "$1"; }   # exact role name (not "Storage Blob Data Owner" for Owner)
-echo "deployer: $ME roles (subscription / RG): ${ROLES:-none}"
-if has Owner; then v PASS 1.8 "deployer is Owner (can create resources and role assignments)"
-elif has Contributor && has 'User Access Administrator|Role Based Access Control Administrator'; then v PASS 1.8 "deployer has Contributor + role-assignment rights"
-elif has Contributor; then v FAIL 1.8 "deployer is Contributor but can't create role assignments (needs User Access Administrator / RBAC Administrator): our Workload Identity role assignments will fail"
-elif [ -n "$ROLES" ] && ! has 'Reader|.*Data (Reader|Contributor|Owner)|Network Contributor|Storage Account Contributor|Virtual Machine Contributor|Azure Kubernetes Service .*'; then v WARN 1.8 "deployer has custom role(s) at subscription / RG / management group: $ROLES; check they cover create resources + role assignments"
-else v FAIL 1.8 "deployer roles at subscription / RG / management group: ${ROLES:-none}: needs Owner, or Contributor + User Access Administrator"; fi
 # Azure Policy (readable, unlike AWS SCPs): list assignments that apply to this RG; denies show up at deploy time
 # Azure Policy: find DENY policies that hit what AKS / our Karpenter / our Envoy Service create. Scopes: the cluster RG and
 # the node resource group (MC_..., where VMs, disks, NICs and the LB public IP land), with everything inherited from above.
