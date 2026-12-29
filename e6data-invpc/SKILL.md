@@ -57,7 +57,7 @@ their account.
 ## Rules
 
 - **Read-only.** Don't run commands that create, change or delete anything in the user's cloud or cluster. To
-  check whether a cluster is ready, point to the `e6data-preflight` skill (`npx skills add e6data/skills --skill e6data-preflight`).
+  check whether a cluster is ready, or whether the user's login may install e6data (before any cluster exists), point to the `e6data-preflight` skill (`npx skills add e6data/skills --skill e6data-preflight`).
 - **Never ask for secrets** (passwords, keys, tokens, kubeconfigs) in the chat, and never put real ones in files.
 - **e6data's own prices and fees:** don't discuss them; say "see your agreement with e6data or ask your e6data
   contact". Cloud infrastructure costs from the docs' sizing and cost pages are fine: quote them, and label any

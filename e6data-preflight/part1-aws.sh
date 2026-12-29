@@ -816,18 +816,11 @@ if [ "$($K auth can-i create customresourcedefinitions 2>/dev/null)" != yes ]; t
   else v INFO 1.8 "no EKS access policies found for $PA (aws-auth ConfigMap / RBAC mapping, or no eks:ListAssociatedAccessPolicies): the can-i results above decide"; fi
 fi
 fi  # KOK
-ARN=$(aws sts get-caller-identity --query Arn --output text)
-ROLE_ARN=$(echo "$ARN" | sed -E 's#:sts::([0-9]+):assumed-role/([^/]+)/.*#:iam::\1:role/\2#')
-# SSO / Control Tower roles live under a path (aws-reserved/sso.amazonaws.com/...) that the session ARN drops: look up the real ARN
-case "$ARN" in *:assumed-role/*) RN=$(echo "$ARN" | sed -E 's#.*:assumed-role/([^/]+)/.*#\1#'); FULL=$(aws iam get-role --role-name "$RN" --query Role.Arn --output text 2>/dev/null) && [ -n "$FULL" ] && ROLE_ARN=$FULL;; esac
-DEN=$(aws iam simulate-principal-policy --policy-source-arn "$ROLE_ARN" \
-  --action-names iam:CreateRole iam:CreatePolicy iam:AttachRolePolicy iam:PassRole iam:CreateOpenIDConnectProvider eks:CreatePodIdentityAssociation eks:CreateAccessEntry eks:CreateAddon ec2:RunInstances ec2:CreateLaunchTemplate \
-                 elasticloadbalancing:CreateLoadBalancer s3:CreateBucket kms:CreateKey sqs:CreateQueue events:PutRule \
-  --query 'EvaluationResults[?EvalDecision!=`allowed`].[EvalActionName,EvalDecision]' --output text 2>&1)
-echo "deployer: $ARN"
 [ "$KOK" = 1 ] || v INFO 1.8 "kubectl permission checks skipped (no cluster access)"
-if grep -qiE 'error occurred|AccessDenied|NoSuchEntity' <<<"$DEN"; then v WARN 1.8 "could not check deployer IAM (simulate-principal-policy failed: $(echo "$DEN" | grep -m1 -oE '\(([A-Za-z]+)\)' | tr -d '()')): needs iam:SimulatePrincipalPolicy and iam:GetRole on $ROLE_ARN"
-else [ -z "$DEN" ] && v PASS 1.8 "deployer IAM allows what we create (IAM simulation; SCPs not visible from a member account)" || v FAIL 1.8 "deployer IAM denies: $(echo "$DEN" | tr '\t\n' ': ' )"; fi
+# the deployer's AWS permissions: the same check as "preflight.sh permissions", for this cluster
+PF=$(mktemp); E6_PART1=1 RESULTS_FILE=$PF bash "$DIR/permissions-aws.sh" "$R" "$C" "${E6_WORKSPACE:-}"
+[ -s "$PF" ] || v WARN 1.8 "the install permission check gave no result (permissions-aws.sh)"
+while IFS= read -r l; do [ -n "$l" ] && SUM+=("$l"); done <"$PF"; rm -f "$PF"
 
 # node role must pull our images from ECR 298655976287 (production node role: AmazonEC2ContainerRegistryReadOnly + cross-account pull)
 NR=$(for ng in $NGS; do $A eks describe-nodegroup --cluster-name "$C" --nodegroup-name "$ng" --query nodegroup.nodeRole --output text; done | sort -u | head -1)
